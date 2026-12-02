@@ -21,6 +21,11 @@ export const num = n => Math.round(n).toLocaleString();
 export const displayUser = u =>
   String(u ?? '').replace(/(^|[\s._-])(\p{L})/gu, (_, sep, c) => sep + c.toUpperCase());
 
+/** Whether a username is the admin's (backend auth.ADMIN_USERNAME, matched
+ *  the same way). Only decides what the interface offers - the backend
+ *  checks it again on every request it matters to. */
+export const isAdmin = u => String(u ?? '').trim().toLowerCase() === 'admin';
+
 // Ten, so a category donut never repeats a colour - two categories in one
 // colour read as one.
 export const DONUT_COLORS = [

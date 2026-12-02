@@ -2683,6 +2683,18 @@ p, .hint, .advisory__desc, .advisory__basis, .hero__sub, .kpi__sub, .pending__bo
 .kpi__val, .kpi__sub, .hero__title, .hero__sub, .hero__row-qty, .avp-stat__val, .ftotal__val,
 .tag, .topbar__badge, .charttip, .stockcheck, .tnum, svg text { font-variant-numeric: tabular-nums; }
 
+/* ---- Logs (pages/Logs.jsx): an old or new value is read in full, so its
+   cells wrap instead of the table's usual one-line ellipsis ---- */
+.log__intro { margin: -4px 0 12px; }
+.log .tbl tbody td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; line-height: 1.45; }
+.log__date { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log__time { font-size: 11.5px; color: var(--muted); }
+.log__user, .log__type { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.log__type-line { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.log__name { color: var(--text); font-weight: 600; }
+.log__target { font-size: 11.5px; color: var(--muted); }
+.log__none { color: var(--muted); font-style: italic; }
+
 /* ---- Optical alignment: an icon at a button's edge sits a little further
    out, so the padding looks even rather than measures even ---- */
 .btn > svg:first-child:not(:only-child) { margin-left: -2px; }

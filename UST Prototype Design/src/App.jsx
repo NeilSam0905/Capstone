@@ -16,6 +16,7 @@ const pageImports = {
   reorder:        () => import('./pages/Reorder'),
   report:         () => import('./pages/BatchReport'),
   powerbi:        () => import('./pages/PowerBIDashboard'),
+  logs:           () => import('./pages/Logs'),
 };
 const Overview = lazy(pageImports.overview);
 const Classification = lazy(pageImports.classification);
@@ -23,6 +24,7 @@ const Forecast = lazy(pageImports.forecast);
 const Reorder = lazy(pageImports.reorder);
 const BatchReport = lazy(pageImports.report);
 const PowerBIDashboard = lazy(pageImports.powerbi);
+const Logs = lazy(pageImports.logs);
 /** Fetch every page's code once the user is signed in (see Shell). */
 const preloadPages = () => Object.values(pageImports).forEach(load => { load().catch(() => {}); });
 import Icon from './components/Icon';
@@ -37,7 +39,7 @@ import {
   getMeta, getMonths, CUSTOM_RANGE, getSession, logout, onAuthExpired, clearApiCache,
 } from './services/dataService';
 import brandMark from './assets/ustore-mark.png';
-import { displayUser } from './lib/format';
+import { displayUser, isAdmin } from './lib/format';
 import { periodParams } from './lib/reportPeriod';
 
 // Shell markup and class names come from the redesign prototype
@@ -50,6 +52,9 @@ const PAGES = [
   { id: 'report',         label: 'Batch Sales Report', icon: 'file' },
   // TODO: Phase 2 — the Power BI report gets embedded into this route
   { id: 'powerbi',        label: 'Analytics (Power BI)', icon: 'chart' },
+  // Who changed or removed what (backend/edit_log.py). The admin's alone:
+  // hidden from anyone else here, and refused to them by the server.
+  { id: 'logs',           label: 'Logs',               icon: 'clock', adminOnly: true },
 ];
 
 const PAGE_TITLES = {
@@ -59,6 +64,7 @@ const PAGE_TITLES = {
   reorder:        'Reorder Alerts',
   report:         'Batch Sales Report',
   powerbi:        'Analytics Dashboard (Power BI)',
+  logs:           'Logs',
 };
 
 /** What every filter means when it is not applied. A page that hides a
@@ -106,6 +112,7 @@ const PAGE_FILTERS = {
   reorder:        [],
   report:         ['supplier'],
   powerbi:        [],
+  logs:           [],
 };
 
 export default function App() {
@@ -248,7 +255,9 @@ function Dashboard({ page, setPage, filters, setFilters, setView, user, signOut 
     reorder:        Reorder,
     report:         BatchReport,
     powerbi:        PowerBIDashboard,
+    logs:           Logs,
   }[page];
+  const pages = PAGES.filter(n => !n.adminOnly || isAdmin(user));
 
   // The page sees only the filters its topbar offers; everything else comes
   // through unfiltered. Filter state itself is kept whole across navigation,
@@ -286,7 +295,7 @@ function Dashboard({ page, setPage, filters, setFilters, setView, user, signOut 
         <nav className="nav">
           {/* One highlight that slides to the page you open (ActiveThumb). */}
           <ActiveThumb axis="y" />
-          {PAGES.map(n => (
+          {pages.map(n => (
             <button
               key={n.id}
               className={'nav__item' + (page === n.id ? ' active' : '')}

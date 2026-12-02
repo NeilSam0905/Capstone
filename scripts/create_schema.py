@@ -453,6 +453,28 @@ CREATE TABLE IF NOT EXISTS Sales_Goal (
 );
 """)
 
+# ----- OPERATIONAL TABLE: Edit_Log ---------------------------------
+# Every change to, or removal of, a saved record made through the
+# dashboard, by staff (with the admin's password) or by the admin, with
+# its value before and after. Shown on the admin's Logs page
+# (backend/edit_log.py). Only ever added to. Operational: no pipeline step
+# clears it. backend/db.py creates the same table for a database built
+# before it.
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS Edit_Log (
+    log_id           INTEGER PRIMARY KEY,
+    logged_at        TEXT    NOT NULL,
+    username         TEXT,
+    admin_confirmed  INTEGER NOT NULL DEFAULT 0,
+    action           TEXT    NOT NULL,   -- 'edit' | 'remove'
+    change_type      TEXT    NOT NULL,
+    target           TEXT,
+    old_value        TEXT,
+    new_value        TEXT
+);
+""")
+cursor.execute("CREATE INDEX IF NOT EXISTS ix_edit_log_time ON Edit_Log (logged_at)")
+
 # ----- Columns added after databases already existed ---------------
 # CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so a column
 # added to one of the definitions above is added here when it is missing.

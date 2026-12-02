@@ -776,3 +776,16 @@ export const getPipelineStatus = () => get('/pipeline/status');
  *  be showing numbers that predate everything typed in since. Shape:
  *  { stale, never_run, running, last_run:{finished_at,...}, pending:{tally_entries,events,closures}, total_pending }. */
 export const getPipelineStaleness = () => get('/pipeline/staleness');
+
+/* ------------------------------------------------------------- edit log */
+
+/** The edit log (backend/edit_log.py), newest first: every change to or
+ *  removal of a saved record, with who made it and the value before and
+ *  after. The admin's alone - anyone else is answered 403.
+ *  params: { user, change_type, action ('edit' | 'remove'), q, from, to
+ *  ('YYYY-MM-DD'), limit, offset }. Shape: { entries, total, users,
+ *  change_types }.
+ *
+ *  Read past the cache on purpose: a change saved in another browser does
+ *  not clear this one's, and this is the screen meant to show it. */
+export const getEditLogs = (params = {}) => doFetch('GET', `/logs${qs(params)}`);

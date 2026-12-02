@@ -194,8 +194,26 @@ REORDER_SETTING_DDL = """CREATE TABLE IF NOT EXISTS Reorder_Setting (
     changed_by         TEXT,
     changed_at         TEXT
 )"""
+# Edit_Log: every change to, or removal of, a record already saved - by staff
+# (with the admin's password) or by the admin - with what it was before and
+# after, shown on the admin's Logs page (backend/edit_log.py). Written in the
+# same transaction as the change itself, so a line exists only for a change
+# that was saved. Only ever added to; operational: no pipeline step clears it.
+EDIT_LOG_DDL = """CREATE TABLE IF NOT EXISTS Edit_Log (
+    log_id           INTEGER PRIMARY KEY,
+    logged_at        TEXT    NOT NULL,   -- 'YYYY-MM-DDTHH:MM:SS', local time
+    username         TEXT,               -- who was signed in
+    admin_confirmed  INTEGER NOT NULL DEFAULT 0,  -- 1: not the admin, confirmed with its password
+    action           TEXT    NOT NULL,   -- 'edit' | 'remove'
+    change_type      TEXT    NOT NULL,   -- e.g. 'Tally entry', 'Listed price'
+    target           TEXT,               -- the record: an item name, a date
+    old_value        TEXT,
+    new_value        TEXT
+)"""
+EDIT_LOG_INDEX = "CREATE INDEX IF NOT EXISTS ix_edit_log_time ON Edit_Log (logged_at)"
 _TABLES = (PRODUCT_STATUS_DDL, PENDING_IMPORT_DDL, APP_USER_DDL, RESTOCK_LOG_DDL, UPCOMING_ORDER_DDL,
-           SALES_GOAL_DDL, ITEM_PRICE_CHANGE_DDL, ITEM_PRICE_CHANGE_INDEX, REORDER_SETTING_DDL)
+           SALES_GOAL_DDL, ITEM_PRICE_CHANGE_DDL, ITEM_PRICE_CHANGE_INDEX, REORDER_SETTING_DDL,
+           EDIT_LOG_DDL, EDIT_LOG_INDEX)
 
 # Columns added after databases already existed. CREATE TABLE IF NOT EXISTS
 # cannot add a column to a table that is already there, so each is added here

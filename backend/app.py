@@ -45,6 +45,8 @@ import batch_pdf
 import catalog
 import db as dbmod
 import decision_rules
+import edit_log
+from edit_log import ORDER_TYPE_LABELS, REMOVE, joined, peso, units, us_date, month as month_label
 import pipeline
 import summary_report
 import validation
@@ -352,7 +354,31 @@ def _needs_admin(what):
     if not auth.check_admin_password(con(), password, addr):
         return jsonify({"ok": False, "admin_required": True, "action": what,
                         "error": "That is not the admin password."}), 403
+    g.admin_confirmed = True                # Edit_Log: staff's change, confirmed by the admin
     return None
+
+
+@app.get("/api/logs")
+def get_edit_logs():
+    """The edit log (backend/edit_log.py), newest first: the admin's alone.
+    Query: user, change_type, action (edit | remove), q (searches the record
+    and both values), from / to ('YYYY-MM-DD', inclusive), limit, offset."""
+    if not auth.is_admin(auth.current_user()):
+        return jsonify({"ok": False, "error": "Only the admin can view the logs."}), 403
+    a = request.args
+    for key in ("from", "to"):
+        if a.get(key) and not validation.is_iso_date(a[key]):
+            return jsonify({"ok": False, "error": f"'{key}' must be a date, YYYY-MM-DD."}), 400
+    limit = _as_int(a.get("limit"))
+    offset = _as_int(a.get("offset"))
+    limit = edit_log.DEFAULT_LIMIT if limit is None or limit < 1 else min(limit, edit_log.MAX_LIMIT)
+    offset = 0 if offset is None or offset < 0 else offset
+    return jsonify(edit_log.read(
+        con(), user=(a.get("user") or "").strip() or None,
+        change_type=(a.get("change_type") or "").strip() or None,
+        action=a.get("action"), q=(a.get("q") or "").strip() or None,
+        date_from=a.get("from") or None, date_to=a.get("to") or None,
+        limit=limit, offset=offset))
 
 
 def _bool_flag(v):
@@ -619,7 +645,7 @@ def set_product_price(product_id):
     giving an unpriced item its first price is not."""
     payload = request.get_json(silent=True) or {}
     c = con()
-    p = dbmod.one(c, "SELECT unit_price_php FROM Dim_Product WHERE product_id = ?", (product_id,))
+    p = dbmod.one(c, "SELECT item_name, unit_price_php FROM Dim_Product WHERE product_id = ?", (product_id,))
     if p is None:
         return jsonify({"ok": False, "error": "That item no longer exists."}), 404
 
@@ -649,6 +675,9 @@ def set_product_price(product_id):
         VALUES (?, ?, ?, ?, ?, ?, ?)
     """, (product_id, effective_from, price, previous, note, auth.current_user(),
           datetime.now().isoformat(timespec="seconds")))
+    if previous is not None:                       # a first price is added, not changed
+        edit_log.record(c, "Listed price", p["item_name"], peso(previous),
+                        joined(peso(price), f"from {us_date(effective_from)}", note))
     c.commit()
     return jsonify({"ok": True, "product_id": product_id, "price_php": price,
                     "effective_from": effective_from, "previous_php": previous})
@@ -665,13 +694,19 @@ def rename_product(product_id):
     if gate:
         return gate
     payload = request.get_json(silent=True) or {}
+    c = con()
     try:
-        result = names.rename(con(), VOCAB_CSV, product_id, payload.get("new_name"))
+        result = names.rename(c, VOCAB_CSV, product_id, payload.get("new_name"))
     except names.ReviewError as exc:
         return jsonify({"ok": False, "error": str(exc)}), exc.status
     except (OSError, StopIteration, csv.Error) as exc:
         app.logger.exception("could not write the vocabulary for a rename")
         return jsonify({"ok": False, "error": f"Could not write to the vocabulary ({exc})."}), 500
+    # names.rename commits itself (the vocabulary row is already written by
+    # then), so the line follows in its own commit.
+    edit_log.record(c, "Item name on the tally sheet", result["item_name"],
+                    result["item_name"], result["new_name"])
+    c.commit()
     return jsonify({"ok": True, **result})
 
 
@@ -724,6 +759,13 @@ def set_product_status(product_id):
     if not product:
         return jsonify({"ok": False, "error": "No such item."}), 404
     c.execute(dbmod.PRODUCT_STATUS_DDL)   # in case startup could not create it
+    was = dbmod.one(c, "SELECT discontinued FROM Product_Status WHERE item_name = ?",
+                    (product["item_name"],))
+    was_discontinued = bool(was and was["discontinued"])
+    if was_discontinued != payload["discontinued"]:
+        status = {False: "In stock", True: "Discontinued"}
+        edit_log.record(c, "Item status", product["item_name"],
+                        status[was_discontinued], status[payload["discontinued"]])
     c.execute("""
         INSERT INTO Product_Status (item_name, discontinued, changed_at) VALUES (?, ?, ?)
         ON CONFLICT (item_name) DO UPDATE SET
@@ -1405,6 +1447,11 @@ def set_summary_goal():
         gate = _needs_admin("Changing a sales goal")
         if gate:
             return gate
+    if existing is not None and existing["goal_php"] != goal:
+        # Before goal_record, whose commit then saves the goal and its line together.
+        edit_log.record(c, "Sales goal", period.get("label") or f"{period['kind']} {period['key']}",
+                        peso(existing["goal_php"]), None if goal is None else peso(goal),
+                        action=REMOVE if goal is None else edit_log.EDIT)
     summary_report.goal_record(c, period["kind"], period["key"],
                                float(goal) if goal is not None else None, auth.current_user())
     return jsonify({"ok": True, "goal_php": goal})
@@ -1643,6 +1690,19 @@ def _settings_item(c, product_id):
     return item, None
 
 
+def _describe_settings(s):
+    """A saved reorder setting as the Logs page shows it; None or nothing set
+    is the pipeline's own figures."""
+    if not s or not reorder_settings.any_set(s):
+        return "Calculated figures"
+    shown = (("lead_time_days", "Lead time", lambda v: f"{v:g} days"),
+             ("safety_stock", "Safety stock", lambda v: units(round(v)) if v == round(v) else f"{v:g} units"),
+             ("ordering_cost_php", "Ordering cost", peso),
+             ("holding_cost_php", "Holding cost", peso))
+    return joined(*(f"{label} {fmt(s[k])}" for k, label, fmt in shown if s.get(k) is not None),
+                  f"note: {s['note']}" if s.get("note") else None)
+
+
 @app.get("/api/reorder/<int:product_id>/settings")
 def get_reorder_settings(product_id):
     """An item's saved reorder settings, its calculated figures, and a preview
@@ -1692,6 +1752,10 @@ def save_reorder_settings(product_id):
     if gate:
         return gate
     c.execute(dbmod.REORDER_SETTING_DDL)          # in case startup could not create it
+    before = _describe_settings(reorder_settings.load(c).get(item["item_name"]))
+    after = _describe_settings(values)
+    if before != after:
+        edit_log.record(c, "Reorder settings", item["item_name"], before, after)
     c.execute("""
         INSERT INTO Reorder_Setting (item_name, lead_time_days, safety_stock, ordering_cost_php,
                                      holding_cost_php, note, changed_by, changed_at)
@@ -1721,6 +1785,8 @@ def reset_reorder_settings(product_id):
     gate = _needs_admin("Resetting an item's reorder settings")
     if gate:
         return gate
+    edit_log.record(c, "Reorder settings", p["item_name"],
+                    _describe_settings(reorder_settings.load(c)[p["item_name"]]), _describe_settings(None))
     c.execute("DELETE FROM Reorder_Setting WHERE item_name = ?", (p["item_name"],))
     c.commit()
     return jsonify({"ok": True, "product_id": product_id, "item_name": p["item_name"]})
@@ -2033,8 +2099,14 @@ def import_inventory_counts():
 def _save_imported_count(c, pid, month, qty, note, now):
     """Upsert one imported count. Returns True when it replaced one already
     recorded for that product and month."""
-    existed = dbmod.one(c, "SELECT 1 FROM Inventory_Count WHERE product_id = ? AND count_month = ?",
-                        (pid, month))
+    existed = dbmod.one(c, """
+        SELECT ic.quantity, p.item_name FROM Inventory_Count ic
+          LEFT JOIN Dim_Product p ON p.product_id = ic.product_id
+         WHERE ic.product_id = ? AND ic.count_month = ?""", (pid, month))
+    if existed and existed["quantity"] != qty:
+        edit_log.record(c, "Stock count (file import)",
+                        joined(existed["item_name"] or f"Item {pid}", month_label(month)),
+                        units(existed["quantity"]), joined(units(qty), note))
     c.execute("""
         INSERT INTO Inventory_Count (product_id, count_month, quantity, note, counted_by, date_logged,
                                      seen_through_sale_id)
@@ -2132,14 +2204,22 @@ def add_inventory_count():
     # even as the month's first count: it changes the on-hand figure the store
     # already has on record (an earlier count or the workbook), and the
     # interface sends it only when the figure differs from that one.
+    is_edit = payload.get("correction") is True or bool(previous and previous["quantity"] != quantity)
     if payload.get("correction") is True:
         gate = _needs_admin("Correcting the units on hand")
         if gate:
             return gate
-    elif previous and previous["quantity"] != quantity:
+    elif is_edit:
         gate = _needs_admin("Changing a recorded stock count")
         if gate:
             return gate
+
+    if is_edit:
+        item = dbmod.one(c, "SELECT item_name FROM Dim_Product WHERE product_id = ?", (product_id,))
+        edit_log.record(c, "Units on hand" if payload.get("correction") is True else "Stock count",
+                        joined(item["item_name"] if item else f"Item {product_id}", month_label(count_month)),
+                        units(previous["quantity"]) if previous else "No count this month",
+                        joined(units(quantity), note))
 
     c.execute("""
         INSERT INTO Inventory_Count (product_id, count_month, quantity, note, counted_by, date_logged,
@@ -2175,8 +2255,14 @@ def delete_inventory_count(count_id):
     if gate:
         return gate
     c = con()
-    if not dbmod.one(c, "SELECT 1 FROM Inventory_Count WHERE count_id = ?", (count_id,)):
+    row = dbmod.one(c, """
+        SELECT ic.count_month, ic.quantity, ic.note, p.item_name
+          FROM Inventory_Count ic LEFT JOIN Dim_Product p ON p.product_id = ic.product_id
+         WHERE ic.count_id = ?""", (count_id,))
+    if not row:
         return jsonify({"ok": False, "error": "No such inventory count."}), 404
+    edit_log.record(c, "Stock count", joined(row["item_name"], month_label(row["count_month"])),
+                    joined(units(row["quantity"]), row["note"]), None, action=REMOVE)
     c.execute("DELETE FROM Inventory_Count WHERE count_id = ?", (count_id,))
     c.commit()
     return jsonify({"ok": True})
@@ -2270,7 +2356,7 @@ def mark_restock_delivered(restock_id):
     """Set (or correct) the day a restock arrived: {delivered_on}."""
     payload = request.get_json(silent=True) or {}
     c = con()
-    row = dbmod.one(c, "SELECT ordered_on, delivered_on FROM Restock_Log WHERE restock_id = ?",
+    row = dbmod.one(c, "SELECT supplier_name, ordered_on, delivered_on FROM Restock_Log WHERE restock_id = ?",
                     (restock_id,)) if "Restock_Log" in _table_names(c) else None
     if row is None:
         return jsonify({"ok": False, "error": "No such restock."}), 404
@@ -2284,6 +2370,10 @@ def mark_restock_delivered(restock_id):
         errors["delivered_on"] = "Pick the date it arrived."
     if errors:
         return jsonify({"ok": False, "errors": errors}), 400
+    if row["delivered_on"] and row["delivered_on"] != delivered:
+        edit_log.record(c, "Restock delivery date",
+                        f"{row['supplier_name']}, ordered {us_date(row['ordered_on'])}",
+                        us_date(row["delivered_on"]), us_date(delivered))
     c.execute("UPDATE Restock_Log SET delivered_on = ? WHERE restock_id = ?", (delivered, restock_id))
     c.commit()
     return jsonify({"ok": True})
@@ -2295,9 +2385,14 @@ def delete_restock(restock_id):
     if gate:
         return gate
     c = con()
-    if "Restock_Log" not in _table_names(c) or not dbmod.one(
-            c, "SELECT 1 FROM Restock_Log WHERE restock_id = ?", (restock_id,)):
+    row = dbmod.one(c, "SELECT * FROM Restock_Log WHERE restock_id = ?",
+                    (restock_id,)) if "Restock_Log" in _table_names(c) else None
+    if row is None:
         return jsonify({"ok": False, "error": "No such restock."}), 404
+    edit_log.record(c, "Restock", row["supplier_name"], joined(
+        f"Ordered {us_date(row['ordered_on'])}",
+        f"delivered {us_date(row['delivered_on'])}" if row["delivered_on"] else "not delivered yet",
+        row["note"]), None, action=REMOVE)
     c.execute("DELETE FROM Restock_Log WHERE restock_id = ?", (restock_id,))
     c.commit()
     return jsonify({"ok": True})
@@ -2424,6 +2519,8 @@ def set_closure(iso_date):
             gate = _needs_admin("Reopening a closed day")
             if gate:
                 return gate
+            edit_log.record(c, "Store closure", us_date(iso_date),
+                            joined("Closed", _closure_reason(c, iso_date)), joined("Open", reason))
     # Remediation D3. Log the toggle in Closure_Log (durable across a
     # populate_dim_date.py rebuild, which reads it back - see that
     # script) AND update Dim_Date directly (so the change is visible
@@ -2435,6 +2532,15 @@ def set_closure(iso_date):
     c.execute("UPDATE Dim_Date SET is_store_closed = ? WHERE calendar_date = ?", (closed, iso_date))
     c.commit()
     return jsonify({"ok": True})
+
+
+def _closure_reason(c, iso_date):
+    """The reason the latest closing of a day was logged with, or None (a
+    closure from the published calendar has no Closure_Log row)."""
+    r = dbmod.one(c, """
+        SELECT reason FROM Closure_Log WHERE closure_date = ? AND is_closed = 1
+         ORDER BY date_logged DESC, closure_id DESC LIMIT 1""", (iso_date,))
+    return r["reason"] if r else None
 
 
 @app.put("/api/calendar/closures/<iso_date>")
@@ -2468,6 +2574,11 @@ def edit_closure(iso_date):
     if not row or not row["is_store_closed"]:
         return jsonify({"ok": False, "error": f"{iso_date} is not marked closed."}), 404
 
+    old_reason = _closure_reason(c, iso_date)
+    if new_date != iso_date or old_reason != reason:
+        edit_log.record(c, "Store closure", us_date(iso_date),
+                        joined(f"Closed {us_date(iso_date)}", old_reason),
+                        joined(f"Closed {us_date(new_date)}", reason))
     user, now = auth.current_user(), datetime.now().isoformat(timespec="seconds")
     log = "INSERT INTO Closure_Log (closure_date, is_closed, reason, created_by, date_logged) VALUES (?, ?, ?, ?, ?)"
     if new_date != iso_date:
@@ -2550,9 +2661,14 @@ def delete_upcoming_order(order_id):
     if gate:
         return gate
     c = con()
-    if "Upcoming_Order" not in _table_names(c) or not dbmod.one(
-            c, "SELECT 1 FROM Upcoming_Order WHERE order_id = ?", (order_id,)):
+    row = dbmod.one(c, """
+        SELECT o.*, p.item_name FROM Upcoming_Order o LEFT JOIN Dim_Product p ON p.product_id = o.product_id
+         WHERE o.order_id = ?""", (order_id,)) if "Upcoming_Order" in _table_names(c) else None
+    if row is None:
         return jsonify({"ok": False, "error": "No such order."}), 404
+    edit_log.record(c, "Upcoming order", row["item_name"] or f"Item {row['product_id']}", joined(
+        units(row["quantity"]), ORDER_TYPE_LABELS.get(row["order_type"], row["order_type"]),
+        f"expected {us_date(row['expected_date'])}", row["note"]), None, action=REMOVE)
     c.execute("DELETE FROM Upcoming_Order WHERE order_id = ?", (order_id,))
     c.commit()
     return jsonify({"ok": True})
@@ -2706,6 +2822,11 @@ def edit_entry(sale_id):
     date_row = dbmod.one(c, "SELECT date_id FROM Dim_Date WHERE calendar_date = ?", (calendar_date,))
     correction_id = _record_correction(c, row, calendar_date=calendar_date, quantity=quantity_sold,
                                        transaction_type=transaction_type.lower(), order_type=order_type)
+    before = edit_log.tally_entry(row["calendar_date"], row["quantity_sold"],
+                                  row["transaction_type"], row["order_type"])
+    after = edit_log.tally_entry(calendar_date, quantity_sold, transaction_type, order_type)
+    if before != after:
+        edit_log.record(c, "Tally entry", row["item_name"], before, after)
     c.execute("""
         UPDATE Fact_Sales SET date_id = ?, quantity_sold = ?, transaction_type = ?, order_type = ?,
                               correction_id = ?
@@ -2731,6 +2852,10 @@ def delete_entry(sale_id):
     if row is None:
         return jsonify({"ok": False, "error": "That entry no longer exists."}), 404
     _record_correction(c, row, is_deleted=1)
+    edit_log.record(c, "Tally entry", row["item_name"],
+                    edit_log.tally_entry(row["calendar_date"], row["quantity_sold"],
+                                         row["transaction_type"], row["order_type"]),
+                    None, action=REMOVE)
     c.execute("DELETE FROM Fact_Sales WHERE sale_id = ?", (sale_id,))
     c.commit()
     return jsonify({"ok": True, "deleted": {"sale_id": sale_id}})
@@ -2739,7 +2864,7 @@ def delete_entry(sale_id):
 def _tally_row(c, sale_id):
     return dbmod.one(c, """
         SELECT f.sale_id, f.product_id, f.quantity_sold, f.imputation_flag, f.tally_date_flag,
-               f.correction_id, d.calendar_date, p.item_name
+               f.correction_id, f.transaction_type, f.order_type, d.calendar_date, p.item_name
         FROM Fact_Sales f
         JOIN Dim_Date d ON d.date_id = f.date_id
         JOIN Dim_Product p ON p.product_id = f.product_id
@@ -2983,6 +3108,10 @@ def edit_event(event_id):
         return jsonify({"ok": False, "errors": errors}), 400
 
     old_date = row["event_date"]
+    before = joined(row["event_name"], us_date(old_date), row["event_description"])
+    after = joined(name, us_date(new_date), description)
+    if before != after:
+        edit_log.record(c, "Event", row["event_name"], before, after)
     c.execute("UPDATE Event_Log SET event_date = ?, event_name = ?, event_description = ? "
               "WHERE event_id = ?", (new_date, name, description, event_id))
     c.execute("UPDATE Dim_Date SET is_event_day = 1 WHERE calendar_date = ?", (new_date,))
@@ -3013,9 +3142,13 @@ def delete_event(event_id):
     if gate:
         return gate
     c = con()
-    row = dbmod.one(c, "SELECT event_date, event_name FROM Event_Log WHERE event_id = ?", (event_id,))
+    row = dbmod.one(c, "SELECT event_date, event_name, event_description FROM Event_Log WHERE event_id = ?",
+                    (event_id,))
     if row is None:
         return jsonify({"ok": False, "error": "That event no longer exists."}), 404
+    edit_log.record(c, "Event", row["event_name"],
+                    joined(row["event_name"], us_date(row["event_date"]), row["event_description"]),
+                    None, action=REMOVE)
     c.execute("DELETE FROM Event_Log WHERE event_id = ?", (event_id,))
     _refresh_event_flag(c, row["event_date"])
     c.commit()
