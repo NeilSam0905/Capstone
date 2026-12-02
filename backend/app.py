@@ -2676,8 +2676,17 @@ def delete_upcoming_order(order_id):
 
 @app.get("/api/tally/recent")
 def get_recent_entries():
+    """The newest tally entries. `q` narrows them to an item or supplier name
+    containing it, searched over every entry (Edit Tally Entries' search box),
+    not just the newest `limit`."""
     limit = request.args.get("limit", default=50, type=int)
-    rows = dbmod.rows(con(), """
+    q = (request.args.get("q") or "").strip()
+    search, params = "", [catalog.UNATTRIBUTED]
+    if q:
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        search = "AND (p.item_name LIKE ? ESCAPE '\\' OR p.supplier_name LIKE ? ESCAPE '\\')"
+        params += [like, like]
+    rows = dbmod.rows(con(), f"""
         SELECT f.sale_id, f.product_id, d.calendar_date, f.quantity_sold,
                UPPER(f.transaction_type) AS transaction_type, f.imputation_flag, f.is_censored, f.entered_by,
                f.order_type, f.tally_date_flag, f.entry_price_php, p.item_name,
@@ -2685,10 +2694,10 @@ def get_recent_entries():
         FROM Fact_Sales f
         JOIN Dim_Date d ON d.date_id = f.date_id
         JOIN Dim_Product p ON p.product_id = f.product_id
-        WHERE f.quantity_sold > 0
+        WHERE f.quantity_sold > 0 {search}
         ORDER BY d.calendar_date DESC, f.sale_id DESC
         LIMIT ?
-    """, (catalog.UNATTRIBUTED, limit))
+    """, (*params, limit))
     for r in rows:
         r["is_local"] = False
     return jsonify(rows)

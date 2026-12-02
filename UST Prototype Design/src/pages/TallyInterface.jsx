@@ -2348,9 +2348,26 @@ function EditTallyModal({ onClose, onSaved }) {
   const [date, setDate] = useState('');               // '' = the most recent entries
   const [own, setOwn] = useState(0);
   const [done, setDone] = useState(null);
-  const { data: entries, loading } = useData(
-    () => (date ? getEntriesByDate(date) : getRecentEntries(RECENT_EDITABLE)), [date, own], []);
+  // The search box. Without a day picked it searches every entry on the
+  // server (the latest RECENT_EDITABLE that match), so an older entry can be
+  // found without knowing its date; with a day picked it narrows that day's
+  // list, which is already here in full.
+  const [q, setQ] = useState('');
+  const [search, setSearch] = useState('');           // q, once typing pauses
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const { data: loaded, loading } = useData(
+    () => (date ? getEntriesByDate(date) : getRecentEntries(RECENT_EDITABLE, search)),
+    [date, own, date ? '' : search], []);
+  const needle = search.toLowerCase();
+  const entries = date && needle
+    ? loaded.filter(e => `${e.item_name} ${e.supplier_name ?? ''}`.toLowerCase().includes(needle))
+    : loaded;
   const total = entries.reduce((s, e) => s + e.quantity_sold, 0);
+  let empty = date ? `No entries recorded on ${usDate(date)}.` : 'No entries recorded yet.';
+  if (search) empty = date ? `No entry on ${usDate(date)} matches “${search}”.` : `No entry matches “${search}”.`;
 
   function saved(message) {
     setDone(message);
@@ -2376,8 +2393,16 @@ function EditTallyModal({ onClose, onSaved }) {
             </label>
             <span className="hint">
               {date ? '' : 'Latest '}
-              {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · {num(total)} units
+              {entries.length} entr{entries.length === 1 ? 'y' : 'ies'}{search ? ' found' : ''} · {num(total)} units
             </span>
+          </div>
+
+          <div className="edit-tally__search">
+            <Icon name="search" size={15} />
+            <input type="search" value={q} onChange={e => setQ(e.target.value)}
+                   placeholder={date ? `Search entries on ${usDate(date)} by item or supplier…`
+                                     : 'Search all entries by item or supplier…'}
+                   aria-label="Search tally entries" />
           </div>
 
           <div className="notice notice--info edit-dates__note">
@@ -2386,7 +2411,7 @@ function EditTallyModal({ onClose, onSaved }) {
           {done && <div className="ok-text" style={{ fontSize: 12.5 }}><Icon name="check" size={14} />{done}</div>}
 
           {loading ? <Loading /> : entries.length === 0
-            ? <div className="hint">{date ? `No entries recorded on ${usDate(date)}.` : 'No entries recorded yet.'}</div>
+            ? <div className="hint">{empty}</div>
             : (
               <ul className="date-list date-list--closures date-list--edit">
                 {entries.map(e => <TallyItem key={entryKey(e)} entry={e} onSaved={saved} showDate={!date} />)}

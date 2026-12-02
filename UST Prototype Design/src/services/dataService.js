@@ -460,7 +460,9 @@ export const getDateFlags = isoDate => get(`/calendar/${isoDate}`);
 
 // --------------------------------------------------------------------tally
 
-export const getRecentEntries = (limit = 50) => get(`/tally/recent${qs({ limit })}`);
+/** The newest `limit` entries; with `q`, the newest whose item or supplier
+ *  name contains it, searched over every entry (backend get_recent_entries). */
+export const getRecentEntries = (limit = 50, q = '') => get(`/tally/recent${qs({ limit, q })}`);
 
 export const getEntriesByDate = isoDate => get(`/tally${qs({ date: isoDate })}`);
 

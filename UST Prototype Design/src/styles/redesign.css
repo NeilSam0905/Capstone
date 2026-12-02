@@ -703,6 +703,16 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--card); color: var(--text);
 }
 .edit-tally__date:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+/* Edit Tally Entries' search box: the date input's look, full width, with
+   the search icon inside it. */
+.edit-tally__search { position: relative; display: flex; align-items: center; }
+.edit-tally__search > svg { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
+.edit-tally__search input {
+  flex: 1; min-width: 0; font: inherit; font-size: 13px; height: 36px; padding: 0 12px 0 34px;
+  border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--card); color: var(--text);
+}
+.edit-tally__search input::placeholder { color: var(--muted); }
+.edit-tally__search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
 
 .ftotal__coverage { flex: 1 1 280px; min-width: 240px; display: flex; flex-direction: column; gap: 7px; }
 .ftotal__coverage-head {
