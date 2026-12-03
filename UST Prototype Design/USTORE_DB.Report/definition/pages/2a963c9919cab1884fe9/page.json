@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.0.0/schema.json",
   "name": "2a963c9919cab1884fe9",
-  "displayName": "Batch Sales",
+  "displayName": "Supplier Sales",
   "displayOption": "FitToPage",
   "height": 720,
   "width": 1280,

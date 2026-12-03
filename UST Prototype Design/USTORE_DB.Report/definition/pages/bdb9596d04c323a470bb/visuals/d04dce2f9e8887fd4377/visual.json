@@ -2,12 +2,12 @@
   "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.6.0/schema.json",
   "name": "d04dce2f9e8887fd4377",
   "position": {
-    "x": 626.15859938208041,
-    "y": 110.07209062821833,
-    "z": 8000,
-    "height": 299.89701338825955,
-    "width": 653.8414006179197,
-    "tabOrder": 8000
+    "x": 682.273425499232,
+    "y": 105.19201228878649,
+    "z": 7000,
+    "height": 299.84639016897086,
+    "width": 557.41935483870975,
+    "tabOrder": 7000
   },
   "visual": {
     "visualType": "tableEx",
@@ -75,21 +75,6 @@
                 "Measure": {
                   "Expression": {
                     "SourceRef": {
-                      "Entity": "Dim_Date"
-                    }
-                  },
-                  "Property": "Stock By"
-                }
-              },
-              "queryRef": "Dim_Date.Stock By",
-              "nativeQueryRef": "Stock up By",
-              "displayName": "Stock up By"
-            },
-            {
-              "field": {
-                "Measure": {
-                  "Expression": {
-                    "SourceRef": {
                       "Entity": "Fact_Sales"
                     }
                   },
@@ -107,16 +92,21 @@
         "sort": [
           {
             "field": {
-              "Column": {
+              "Aggregation": {
                 "Expression": {
-                  "SourceRef": {
-                    "Entity": "Dim_Date"
+                  "Column": {
+                    "Expression": {
+                      "SourceRef": {
+                        "Entity": "Dim_Date"
+                      }
+                    },
+                    "Property": "calendar_date"
                   }
                 },
-                "Property": "day_type"
+                "Function": 3
               }
             },
-            "direction": "Descending"
+            "direction": "Ascending"
           }
         ]
       }
@@ -152,6 +142,64 @@
                 }
               }
             }
+          }
+        }
+      ],
+      "columnWidth": [
+        {
+          "properties": {
+            "value": {
+              "expr": {
+                "Literal": {
+                  "Value": "87.72061686985352D"
+                }
+              }
+            }
+          },
+          "selector": {
+            "metadata": "Dim_Date.calendar_date1"
+          }
+        },
+        {
+          "properties": {
+            "value": {
+              "expr": {
+                "Literal": {
+                  "Value": "184.55206847078563D"
+                }
+              }
+            }
+          },
+          "selector": {
+            "metadata": "Fact_Sales.Vs Regular Day"
+          }
+        },
+        {
+          "properties": {
+            "value": {
+              "expr": {
+                "Literal": {
+                  "Value": "110.21659924799617D"
+                }
+              }
+            }
+          },
+          "selector": {
+            "metadata": "Dim_Date.calendar_date"
+          }
+        },
+        {
+          "properties": {
+            "value": {
+              "expr": {
+                "Literal": {
+                  "Value": "161.68970814132103D"
+                }
+              }
+            }
+          },
+          "selector": {
+            "metadata": "Dim_Date.day_type"
           }
         }
       ]
@@ -353,7 +401,7 @@
         "howCreated": "User"
       },
       {
-        "name": "d645619c600440010a83",
+        "name": "ee3d6d252508f1fba324",
         "field": {
           "Aggregation": {
             "Expression": {
@@ -372,35 +420,7 @@
         "type": "Advanced"
       },
       {
-        "name": "08d06dd019362a9a521a",
-        "field": {
-          "Measure": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Dim_Date"
-              }
-            },
-            "Property": "Stock By"
-          }
-        },
-        "type": "Advanced"
-      },
-      {
-        "name": "6cce3b274340ee5a1107",
-        "field": {
-          "Measure": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Fact_Sales"
-              }
-            },
-            "Property": "Vs Regular Day"
-          }
-        },
-        "type": "Advanced"
-      },
-      {
-        "name": "becf653b89707c4c6369",
+        "name": "4fd89236ae637ce1b36e",
         "field": {
           "Aggregation": {
             "Expression": {
@@ -414,6 +434,20 @@
               }
             },
             "Function": 4
+          }
+        },
+        "type": "Advanced"
+      },
+      {
+        "name": "ea3417a72eebe7a69dae",
+        "field": {
+          "Measure": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "Fact_Sales"
+              }
+            },
+            "Property": "Vs Regular Day"
           }
         },
         "type": "Advanced"

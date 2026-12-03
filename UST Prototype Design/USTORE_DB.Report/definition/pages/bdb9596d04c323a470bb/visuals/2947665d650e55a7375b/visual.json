@@ -4,10 +4,10 @@
   "position": {
     "x": 156.8692070030896,
     "y": 419.85581874356336,
-    "z": 8002,
+    "z": 9000,
     "height": 299.89701338825955,
     "width": 469.28939237899078,
-    "tabOrder": 8002
+    "tabOrder": 9000
   },
   "visual": {
     "visualType": "tableEx",
@@ -257,34 +257,6 @@
             }
           ]
         }
-      },
-      {
-        "name": "3302ed1147b890e0e061",
-        "field": {
-          "Column": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Dim_Product"
-              }
-            },
-            "Property": "supplier_name"
-          }
-        },
-        "type": "Categorical"
-      },
-      {
-        "name": "719bef1f00a02dec8667",
-        "field": {
-          "Measure": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Fact_Sales"
-              }
-            },
-            "Property": "Units Sold"
-          }
-        },
-        "type": "Advanced"
       }
     ]
   }

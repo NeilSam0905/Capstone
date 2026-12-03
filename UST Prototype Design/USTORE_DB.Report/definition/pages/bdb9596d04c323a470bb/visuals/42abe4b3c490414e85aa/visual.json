@@ -4,10 +4,10 @@
   "position": {
     "x": 1038.5276073619632,
     "y": 18.977505112474439,
-    "z": 4000,
+    "z": 3000,
     "height": 66.74846625766871,
     "width": 241.47239263803681,
-    "tabOrder": 3000
+    "tabOrder": 2000
   },
   "visual": {
     "visualType": "slicer",
@@ -134,7 +134,7 @@
   "filterConfig": {
     "filters": [
       {
-        "name": "21325b7e061aa5a17e09",
+        "name": "df9116bcfd8aa63c9d2e",
         "field": {
           "Column": {
             "Expression": {

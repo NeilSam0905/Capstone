@@ -4,10 +4,10 @@
   "position": {
     "x": 626.15859938208041,
     "y": 419.85581874356336,
-    "z": 5000,
+    "z": 4000,
     "height": 299.89701338825955,
     "width": 653.8414006179197,
-    "tabOrder": 5000
+    "tabOrder": 4000
   },
   "visual": {
     "visualType": "pivotTable",
@@ -322,7 +322,7 @@
   "filterConfig": {
     "filters": [
       {
-        "name": "058ee1c3eb0445188a60",
+        "name": "dc61bb1e1231c4388d61",
         "field": {
           "Column": {
             "Expression": {
@@ -336,7 +336,7 @@
         "type": "Categorical"
       },
       {
-        "name": "8fcf325e28601157d816",
+        "name": "9146c01a99d8486c88cc",
         "field": {
           "Column": {
             "Expression": {
@@ -350,7 +350,7 @@
         "type": "Categorical"
       },
       {
-        "name": "51f49fc030a58ae53312",
+        "name": "87a8de465059f781225f",
         "field": {
           "Measure": {
             "Expression": {

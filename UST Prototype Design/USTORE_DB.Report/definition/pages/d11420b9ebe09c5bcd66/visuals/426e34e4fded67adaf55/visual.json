@@ -68,12 +68,11 @@
                       "Entity": "Dim_Product"
                     }
                   },
-                  "Property": "entry_date"
+                  "Property": "Entry Month"
                 }
               },
-              "queryRef": "Dim_Product.entry_date",
-              "nativeQueryRef": "Entry Date",
-              "displayName": "Entry Date"
+              "queryRef": "Dim_Product.Entry Month",
+              "nativeQueryRef": "Entry Month"
             }
           ]
         }
@@ -88,7 +87,7 @@
                     "Entity": "Dim_Product"
                   }
                 },
-                "Property": "supplier_name"
+                "Property": "item_name"
               }
             },
             "direction": "Ascending"
@@ -133,27 +132,13 @@
             "value": {
               "expr": {
                 "Literal": {
-                  "Value": "153.36493996298438D"
+                  "Value": "133.27729150012942D"
                 }
               }
             }
           },
           "selector": {
             "metadata": "Dim_Product.supplier_name"
-          }
-        },
-        {
-          "properties": {
-            "value": {
-              "expr": {
-                "Literal": {
-                  "Value": "104.40506329113924D"
-                }
-              }
-            }
-          },
-          "selector": {
-            "metadata": "Dim_Product.entry_date"
           }
         }
       ],
@@ -198,7 +183,7 @@
             "text": {
               "expr": {
                 "Literal": {
-                  "Value": "'Items with no Sales'"
+                  "Value": "'Unsold items (Supplier on Record)'"
                 }
               }
             },
@@ -231,14 +216,35 @@
             "show": {
               "expr": {
                 "Literal": {
-                  "Value": "false"
+                  "Value": "true"
                 }
               }
             },
             "text": {
               "expr": {
                 "Literal": {
-                  "Value": "''"
+                  "Value": "'Unsold, unpaid, and older than 90 days.'"
+                }
+              }
+            },
+            "fontSize": {
+              "expr": {
+                "Literal": {
+                  "Value": "9D"
+                }
+              }
+            },
+            "alignment": {
+              "expr": {
+                "Literal": {
+                  "Value": "'center'"
+                }
+              }
+            },
+            "titleWrap": {
+              "expr": {
+                "Literal": {
+                  "Value": "false"
                 }
               }
             }
@@ -377,48 +383,6 @@
         "howCreated": "User"
       },
       {
-        "name": "0784366871db0d31e461",
-        "field": {
-          "Column": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Dim_Product"
-              }
-            },
-            "Property": "item_name"
-          }
-        },
-        "type": "Categorical"
-      },
-      {
-        "name": "d0cc61872891e5142e07",
-        "field": {
-          "Column": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Dim_Product"
-              }
-            },
-            "Property": "supplier_name"
-          }
-        },
-        "type": "Categorical"
-      },
-      {
-        "name": "bdac662fa560ae469718",
-        "field": {
-          "Column": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Dim_Product"
-              }
-            },
-            "Property": "entry_date"
-          }
-        },
-        "type": "Categorical"
-      },
-      {
         "name": "4d1355e69c08e55db9a6",
         "field": {
           "Column": {
@@ -471,6 +435,78 @@
           ]
         },
         "howCreated": "User"
+      },
+      {
+        "name": "ded89809584f4f30a56a",
+        "field": {
+          "Column": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "Dim_Product"
+              }
+            },
+            "Property": "supplier_name"
+          }
+        },
+        "type": "Categorical",
+        "filter": {
+          "Version": 2,
+          "From": [
+            {
+              "Name": "d",
+              "Entity": "Dim_Product",
+              "Type": 0
+            }
+          ],
+          "Where": [
+            {
+              "Condition": {
+                "Not": {
+                  "Expression": {
+                    "In": {
+                      "Expressions": [
+                        {
+                          "Column": {
+                            "Expression": {
+                              "SourceRef": {
+                                "Source": "d"
+                              }
+                            },
+                            "Property": "supplier_name"
+                          }
+                        }
+                      ],
+                      "Values": [
+                        [
+                          {
+                            "Literal": {
+                              "Value": "'-'"
+                            }
+                          }
+                        ]
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "objects": {
+          "general": [
+            {
+              "properties": {
+                "isInvertedSelectionMode": {
+                  "expr": {
+                    "Literal": {
+                      "Value": "true"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     ]
   }

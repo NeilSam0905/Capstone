@@ -195,7 +195,7 @@
             "text": {
               "expr": {
                 "Literal": {
-                  "Value": "'Items per Category'"
+                  "Value": "'Item classifications per Category'"
                 }
               }
             },
@@ -215,7 +215,7 @@
   "filterConfig": {
     "filters": [
       {
-        "name": "4ad0449460e78c2d5d08",
+        "name": "574ec51afdad06db473b",
         "field": {
           "Column": {
             "Expression": {
@@ -229,7 +229,7 @@
         "type": "Categorical"
       },
       {
-        "name": "391ed55db3cc7460ace2",
+        "name": "9d543c6ac1bee1e9090c",
         "field": {
           "Column": {
             "Expression": {
@@ -243,7 +243,7 @@
         "type": "Categorical"
       },
       {
-        "name": "41da47245081812e4403",
+        "name": "fe1e9e8a3c63e0ca69f6",
         "field": {
           "Aggregation": {
             "Expression": {

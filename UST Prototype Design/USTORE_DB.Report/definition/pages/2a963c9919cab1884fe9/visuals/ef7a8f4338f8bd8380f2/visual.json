@@ -44,7 +44,7 @@
               },
               "queryRef": "Dim_Product.item_name",
               "nativeQueryRef": "Item",
-              "active": false,
+              "active": true,
               "displayName": "Item"
             }
           ]
@@ -88,16 +88,16 @@
         "sort": [
           {
             "field": {
-              "Measure": {
+              "Column": {
                 "Expression": {
                   "SourceRef": {
-                    "Entity": "Fact_Sales"
+                    "Entity": "Dim_Product"
                   }
                 },
-                "Property": "Units Sold"
+                "Property": "supplier_name"
               }
             },
-            "direction": "Descending"
+            "direction": "Ascending"
           }
         ]
       }
@@ -135,7 +135,20 @@
             "isPinned": true
           }
         ],
-        "root": {}
+        "root": {
+          "children": [
+            {
+              "identityValues": [
+                {
+                  "Literal": {
+                    "Value": "'USTORE'"
+                  }
+                }
+              ],
+              "isToggled": true
+            }
+          ]
+        }
       }
     ],
     "objects": {

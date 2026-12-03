@@ -250,20 +250,6 @@
         }
       },
       {
-        "name": "f695325681598e0b7c50",
-        "field": {
-          "Measure": {
-            "Expression": {
-              "SourceRef": {
-                "Entity": "Fact_Sales"
-              }
-            },
-            "Property": "Units Sold"
-          }
-        },
-        "type": "Advanced"
-      },
-      {
         "name": "0e378089501cb3136c39",
         "field": {
           "Column": {

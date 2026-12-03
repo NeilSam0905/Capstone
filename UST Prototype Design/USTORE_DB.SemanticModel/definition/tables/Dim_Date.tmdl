@@ -203,7 +203,7 @@ table Dim_Date
 				    #"Changed Type" = Table.TransformColumnTypes(Dim_Date_Table,{{"calendar_date", type date}}),
 				    #"Inserted Start of Month" = Table.AddColumn(#"Changed Type", "Start of Month", each Date.StartOfMonth([calendar_date]), type date),
 				    #"Renamed Columns" = Table.RenameColumns(#"Inserted Start of Month",{{"Start of Month", "Month"}}),
-				    #"Added Conditional Column" = Table.AddColumn(#"Renamed Columns", "day_type", each if [is_store_closed] = 1 then "Store closed" else if [is_sem_break] = 1 then "Sem break" else if [is_enrollment_period] = 1 then "Enrollment" else if [is_exam_week] = 1 then "Exam week" else if [is_event_day] = 1 then "Event day" else "Regular day"),
+				    #"Added Conditional Column" = Table.AddColumn(#"Renamed Columns", "day_type", each if [is_store_closed] = 1 then "Store closed" else if [is_enrollment_period] = 1 then "Enrollment" else if [is_sem_break] = 1 then "Sem break" else if [is_exam_week] = 1 then "Exam week" else if [is_event_day] = 1 then "Event day" else "Regular day"),
 				    #"Inserted Start of Week" = Table.AddColumn(#"Added Conditional Column", "Start of Week", each Date.StartOfWeek([calendar_date]), type date),
 				    #"Renamed Columns1" = Table.RenameColumns(#"Inserted Start of Week",{{"Start of Week", "week_start"}}),
 				    #"Inserted Day Name" = Table.AddColumn(#"Renamed Columns1", "Day Name", each Date.DayOfWeekName([calendar_date]), type text),

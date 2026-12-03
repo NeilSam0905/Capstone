@@ -18,7 +18,11 @@ table Fact_Sales
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
-	measure 'Latest Sale Date' = MAXX(FILTER(Fact_Sales, Fact_Sales[quantity_sold] > 0), RELATED(Dim_Date[calendar_date]))
+	measure 'Latest Sale Date' =
+			
+			CALCULATE(
+			    MAXX(FILTER(Fact_Sales, Fact_Sales[quantity_sold] > 0), RELATED(Dim_Date[calendar_date])),
+			    REMOVEFILTERS())
 		formatString: Short Date
 		lineageTag: c57c624e-a752-4160-ac96-6256e44a1f99
 
