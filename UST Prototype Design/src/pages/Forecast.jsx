@@ -47,11 +47,9 @@ export default function Forecast({ filters, setPage }) {
   const [selectedId, setSelectedId] = useState(ALL_ITEMS);
   // Which model's forecast is shown, per scope; null is the one recommended for
   // the item or category on screen (its own lowest error - ModelSelect).
-  const [shown, setShown] = useState({ item: null, category: null });
-  const showModel = scope => model => setShown(s => ({ ...s, [scope]: model }));
-  // A pick is about the item or category it was made on: another one opens on
-  // its own recommended model rather than carrying the last pick over.
-  const pickItem = id => { setSelectedId(id); setShown(s => ({ ...s, item: null })); };
+  // `categoryOf` is the category the category pick was made on: a supplier
+  // change can put another category on screen without anyone picking it.
+  const [shown, setShown] = useState({ item: null, category: null, categoryOf: null });
 
   // Only SKUs step4_forecast_model.py actually produced a forecast for
   // (the Fast tier) belong in the item dropdown - every other SKU would just
@@ -93,7 +91,28 @@ export default function Forecast({ filters, setPage }) {
       .map(([c]) => c);
   }, [categoryList, products, withHistory]);
 
-  const activeCategory = category ?? categories[0] ?? null;
+  // The category picked stays on screen while the list still offers it. A
+  // supplier change can take it off the list (that supplier sold nothing in
+  // it): the page then shows the supplier's first category, and the Category
+  // box names it, instead of keeping the old one on screen behind an empty
+  // box. The pick itself is kept, so a supplier that has it brings it back.
+  const activeCategory = category !== null && categories.includes(category)
+    ? category
+    : categories[0] ?? null;
+
+  // A pick is about the item or category it was made on: another one opens on
+  // its own recommended model rather than carrying the last pick over.
+  const showModel = scope => model => setShown(s => (scope === 'category'
+    ? { ...s, category: model, categoryOf: activeCategory }
+    : { ...s, [scope]: model }));
+  const categoryModel = shown.categoryOf === activeCategory ? shown.category : null;
+  // Picking an item also pins the category it was picked in, so that a later
+  // supplier change cannot swap in an older category the item is not in.
+  const pickItem = id => {
+    setCategory(activeCategory);
+    setSelectedId(id);
+    setShown(s => ({ ...s, item: null }));
+  };
 
   const itemsInCategory = useMemo(
     () => withHistory.filter(p => (p.category || 'Uncategorised') === activeCategory),
@@ -109,6 +128,11 @@ export default function Forecast({ filters, setPage }) {
   const product = selectedId === ALL_ITEMS
     ? null
     : itemsInCategory.find(p => p.product_id === selectedId) ?? null;
+
+  // What the Item box shows follows `product`, not `selectedId`: when the
+  // list no longer holds the item picked, the category view is on screen and
+  // the box has to say "All Items in Category" rather than go blank.
+  const itemValue = product ? product.product_id : ALL_ITEMS;
 
   // Which supplier the item on screen belongs to. Only worth stating while the
   // list spans every supplier — with one selected the topbar already says it.
@@ -149,7 +173,7 @@ export default function Forecast({ filters, setPage }) {
                   value={activeCategory}
                   onChange={c => {
                     if (c !== activeCategory) {
-                      setCategory(c); setSelectedId(ALL_ITEMS); setShown({ item: null, category: null });
+                      setCategory(c); setSelectedId(ALL_ITEMS); setShown({ item: null, category: null, categoryOf: null });
                     }
                   }}
                   minWidth={210}
@@ -167,8 +191,8 @@ export default function Forecast({ filters, setPage }) {
                   it already says which one. */}
               <SearchSelect
                 id="fc-item"
-                value={selectedId}
-                onChange={id => { if (id !== selectedId) pickItem(id); }}
+                value={itemValue}
+                onChange={id => { if (id !== itemValue) pickItem(id); }}
                 minWidth={300}
                 placeholder="Search items…"
                 options={itemOptions}
@@ -198,7 +222,7 @@ export default function Forecast({ filters, setPage }) {
                          forecastMeta={forecastMeta} setPage={setPage}
                          model={shown.item} onModel={showModel('item')} />
         : <CategoryForecastPanel category={activeCategory} onPickItem={pickItem} setPage={setPage}
-                                 model={shown.category} onModel={showModel('category')} />}
+                                 model={categoryModel} onModel={showModel('category')} />}
 
       <DailySales filters={filters} />
     </div>
