@@ -18,6 +18,10 @@ import { displayUser, num, usDateTime } from '../lib/format';
  * Adding something new (a tally, an event, a first stock count) is not an
  * edit and is not listed; its own record already says who entered it.
  *
+ * Every database backup is listed too (action 'backup'): Back up now, an
+ * upload to Google Drive confirmed by hand, and the server's daily backup,
+ * which has no user and shows as Automatic.
+ *
  * Filters are applied by the server, which returns the newest LIMIT lines
  * that match; the table pages and sorts those.
  */
@@ -26,10 +30,18 @@ const SEARCH_DELAY_MS = 250;
 const ALL = '';
 
 const ACTIONS = [
-  { value: ALL, label: 'Changes and removals' },
+  { value: ALL, label: 'Everything' },
   { value: 'edit', label: 'Changes only' },
   { value: 'remove', label: 'Removals only' },
+  { value: 'backup', label: 'Backups only' },
 ];
+
+/** The tag beside a line's type: what kind of line it is. */
+const ACTION_TAG = {
+  edit: { cls: 'tag--info', label: 'Changed' },
+  remove: { cls: 'tag--crit', label: 'Removed' },
+  backup: { cls: 'tag--ok', label: 'Backup' },
+};
 
 /** getEditLogs, with a refused read (not the admin) thrown as an error. */
 const loadLogs = params => getEditLogs(params).then(out => {
@@ -87,7 +99,9 @@ export default function Logs() {
       key: 'username', label: 'User', width: '132px',
       render: (v, row) => (
         <div className="log__user">
-          <span className="log__name">{displayUser(v) || '—'}</span>
+          <span className="log__name">
+            {displayUser(v) || (row.action === 'backup' ? <span className="log__none">Automatic</span> : '—')}
+          </span>
           {row.admin_confirmed && <span className="tag tag--gold" title="Made by staff with the admin's password">Admin confirmed</span>}
         </div>
       ),
@@ -98,8 +112,8 @@ export default function Logs() {
         <div className="log__type">
           <span className="log__type-line">
             <span className="log__name">{v}</span>
-            <span className={'tag ' + (row.action === 'remove' ? 'tag--crit' : 'tag--info')}>
-              {row.action === 'remove' ? 'Removed' : 'Changed'}
+            <span className={'tag ' + (ACTION_TAG[row.action] ?? ACTION_TAG.edit).cls}>
+              {(ACTION_TAG[row.action] ?? ACTION_TAG.edit).label}
             </span>
           </span>
           {row.target && <span className="log__target">{row.target}</span>}
@@ -122,7 +136,7 @@ export default function Logs() {
           <span className="section-h">Edit Logs</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className="count-pill">
-              <b>{num(total)}</b> {total === 1 ? 'change' : 'changes'}{filtered ? ' match' : ''}
+              <b>{num(total)}</b> {total === 1 ? 'entry' : 'entries'}{filtered ? ' match' : ''}
             </span>
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setRefreshes(n => n + 1)}
                     title="Load changes saved since this page opened">
@@ -133,7 +147,7 @@ export default function Logs() {
 
         <p className="hint log__intro">
           Every change to or removal of a saved record, by staff or the admin, with its value before and
-          after. Adding something new is not listed here.
+          after, and every backup of the database. Adding something new is not listed here.
         </p>
 
         <div className="filter-row">
@@ -189,7 +203,7 @@ export default function Logs() {
           : entries.length === 0 ? (
             !error && (
               <div className="empty">
-                {filtered ? 'No change matches those filters.' : 'No edits have been made yet.'}
+                {filtered ? 'Nothing matches those filters.' : 'No edits or backups yet.'}
               </div>
             )
           ) : (

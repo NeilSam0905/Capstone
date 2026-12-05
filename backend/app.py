@@ -366,7 +366,7 @@ def _needs_admin(what):
 @app.get("/api/logs")
 def get_edit_logs():
     """The edit log (backend/edit_log.py), newest first: the admin's alone.
-    Query: user, change_type, action (edit | remove), q (searches the record
+    Query: user, change_type, action (edit | remove | backup), q (searches the record
     and both values), from / to ('YYYY-MM-DD', inclusive), limit, offset."""
     if not auth.is_admin(auth.current_user()):
         return jsonify({"ok": False, "error": "Only the admin can view the logs."}), 403
@@ -4647,6 +4647,8 @@ def backup_now():
     except OSError as exc:
         drive["error"] = f"Could not write to the Google Drive folder: {exc}"
     name = f"ustore-backup-{datetime.now():%Y-%m-%d-%H%M}.db"
+    edit_log.record_backup(con(), name, _backup_outcome(drive.get("day"), drive["error"],
+                                                        "Back up now, downloaded to this computer"))
     token = secrets.token_urlsafe(24)
     with _backup_links_lock:
         now = time.time()
@@ -4675,7 +4677,32 @@ def backup_confirm():
     """Staff confirm they put the downloaded copy in Google Drive by hand (no
     Google Drive for desktop on this computer). Clears the reminder."""
     backup.record("confirmed_upload", backup.BACKUP_DIR, by=auth.current_user())
+    edit_log.record_backup(con(), "Google Drive", f"Put in Google Drive by hand, "
+                                                  f"in USTore Backups › {date.today().isoformat()}")
     return jsonify({"ok": True, "status": backup.status()})
+
+
+def _backup_outcome(day, error, made):
+    """What a backup's Logs line says happened to it."""
+    if day:
+        return f"{made}; saved in Google Drive, USTore Backups › {day}"
+    if error:
+        return f"{made}; the Google Drive copy failed ({error})"
+    return f"{made}; not in Google Drive yet"
+
+
+def log_scheduled_backup(saved, copied, error):
+    """BackupSchedule's on_backup (serve.py): the daily backup's line in the
+    Logs page, with no user. Runs outside any request, so on its own
+    connection."""
+    c = sqlite3.connect(dbmod.DB_PATH, timeout=30)
+    try:
+        edit_log.record_backup(c, Path(saved).name,
+                               _backup_outcome(copied and Path(copied).parent.name, error,
+                                               "Daily automatic backup"),
+                               automatic=True)
+    finally:
+        c.close()
 
 
 @app.get("/api/forecast/models")

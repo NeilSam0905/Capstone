@@ -12,6 +12,10 @@ Values are stored as the text the Logs page shows ("12 units, sale, 11/03/2026")
 not as raw columns: the log is a record of what the person saw change, and
 must still read the same after the record it describes has been removed.
 
+Database backups are listed here too (action 'backup'): Back up now, an
+upload to Google Drive confirmed by hand, and the server's own daily backup,
+which has no user (backup.BackupSchedule, serve.py).
+
 Only the admin reads the log (GET /api/logs, app.py).
 """
 from datetime import datetime
@@ -21,7 +25,9 @@ from flask import g
 import auth
 import db as dbmod
 
-EDIT, REMOVE = "edit", "remove"
+EDIT, REMOVE, BACKUP = "edit", "remove", "backup"
+ACTIONS = (EDIT, REMOVE, BACKUP)
+BACKUP_TYPE = "Database backup"
 
 # A page of the log. The page asks for one page at a time; the cap keeps a
 # hand-made request from pulling the whole table in one go.
@@ -39,13 +45,28 @@ def admin_confirmed():
 def record(c, change_type, target, old, new, action=EDIT):
     """Add one line for a change about to be committed on `c`. Does not
     commit: the caller's commit saves the change and its line together."""
+    _insert(c, auth.current_user(), int(admin_confirmed()), action, change_type, target, old, new)
+
+
+def record_backup(c, target, outcome, automatic=False):
+    """A database backup's line, committed at once: a backup is not part of
+    any other change. `automatic`: the server's daily backup, made outside
+    any request, so with no user."""
+    if automatic:
+        _insert(c, None, 0, BACKUP, BACKUP_TYPE, target, None, outcome)
+    else:
+        _insert(c, auth.current_user(), int(admin_confirmed()), BACKUP, BACKUP_TYPE, target, None, outcome)
+    c.commit()
+
+
+def _insert(c, username, confirmed, action, change_type, target, old, new):
     c.execute(dbmod.EDIT_LOG_DDL)                  # in case startup could not create it
     c.execute("""
         INSERT INTO Edit_Log (logged_at, username, admin_confirmed, action, change_type,
                               target, old_value, new_value)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (datetime.now().isoformat(timespec="seconds"), auth.current_user(),
-          int(admin_confirmed()), action, change_type, target, _text(old), _text(new)))
+    """, (datetime.now().isoformat(timespec="seconds"), username,
+          confirmed, action, change_type, target, _text(old), _text(new)))
 
 
 def _text(value):
@@ -112,7 +133,7 @@ def read(c, user=None, change_type=None, action=None, q=None, date_from=None, da
     if change_type:
         where.append("change_type = ?")
         params.append(change_type)
-    if action in (EDIT, REMOVE):
+    if action in ACTIONS:
         where.append("action = ?")
         params.append(action)
     if q:

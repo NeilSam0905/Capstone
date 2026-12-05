@@ -204,7 +204,7 @@ EDIT_LOG_DDL = """CREATE TABLE IF NOT EXISTS Edit_Log (
     logged_at        TEXT    NOT NULL,   -- 'YYYY-MM-DDTHH:MM:SS', local time
     username         TEXT,               -- who was signed in
     admin_confirmed  INTEGER NOT NULL DEFAULT 0,  -- 1: not the admin, confirmed with its password
-    action           TEXT    NOT NULL,   -- 'edit' | 'remove'
+    action           TEXT    NOT NULL,   -- 'edit' | 'remove' | 'backup'
     change_type      TEXT    NOT NULL,   -- e.g. 'Tally entry', 'Listed price'
     target           TEXT,               -- the record: an item name, a date
     old_value        TEXT,

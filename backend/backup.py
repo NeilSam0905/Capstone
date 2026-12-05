@@ -296,13 +296,18 @@ class BackupSchedule:
     `interval` seconds, and copies it into today's Google Drive folder when
     there is one (copy_to_drive). A failure is logged and retried at the next
     interval; it never stops the server. A Drive copy that fails leaves the
-    local backup in place, and the reminder then stays on."""
+    local backup in place, and the reminder then stays on.
+
+    `on_backup(saved, copied, error)` is called after each backup taken -
+    `copied` the Drive copy or None, `error` the Drive copy's failure or None -
+    so the server can list it in the Logs page (app.log_scheduled_backup)."""
 
     def __init__(self, interval=24 * 3600, log=print, db_path=DB_PATH, backup_dir=BACKUP_DIR,
-                 drive="auto"):
+                 drive="auto", on_backup=None):
         self.interval, self.log = interval, log
         self.db_path, self.backup_dir = db_path, backup_dir
         self.drive = drive
+        self.on_backup = on_backup
         self._stop = threading.Event()
 
     def _due(self):
@@ -320,14 +325,20 @@ class BackupSchedule:
         except (BackupError, sqlite3.Error, OSError) as exc:
             self.log(f"backup: FAILED - {exc}")
             return None
+        copied, error = None, None
         try:
             drive = drive_dir() if self.drive == "auto" else self.drive
             copied = copy_to_drive(saved, drive) if drive is not None else None
         except OSError as exc:
+            error = str(exc)
             self.log(f"backup: Google Drive copy FAILED - {exc}")
-            return None
         if copied:
             self.log(f"backup: copied to Google Drive, {copied.parent.name}/{copied.name}")
+        if self.on_backup is not None:
+            try:
+                self.on_backup(saved, copied, error)
+            except Exception as exc:          # the log line must never stop the schedule
+                self.log(f"backup: could not add it to the Logs page - {exc}")
         return copied
 
     def _run(self):

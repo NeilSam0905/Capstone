@@ -166,6 +166,24 @@ def test_schedule_copies_each_backup_to_drive(tmp_path):
     assert sched.run_once() is None                                      # not due again today
 
 
+def test_schedule_reports_each_backup_and_survives_a_failing_report(tmp_path):
+    db, out, drive = tmp_path / "ustore.db", tmp_path / "backups", tmp_path / "drive"
+    make_db(db, [4]).close()
+    seen, said = [], []
+    sched = backup.BackupSchedule(log=said.append, db_path=db, backup_dir=out, drive=drive,
+                                  on_backup=lambda *a: seen.append(a))
+    copied = sched.run_once()
+    [(saved, copied_to, error)] = seen
+    assert saved.parent == out and copied_to == copied and error is None
+
+    def broken(*a):
+        raise RuntimeError("database is locked")
+    later = backup.BackupSchedule(log=said.append, db_path=db, backup_dir=tmp_path / "b2", drive=drive,
+                                  on_backup=broken)
+    assert later.run_once() is not None                                  # the backup still happened
+    assert any("could not add it to the Logs page" in m for m in said)
+
+
 def test_dashboard_route_never_answers_api_paths(tmp_path):
     from flask import Flask
     import serve                                  # backend/serve.py

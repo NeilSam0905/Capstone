@@ -308,7 +308,9 @@ downloaded file into it, and click **Done**. While no copy has been off this
 computer for 25 hours, every tab shows a reminder banner and the Update
 Analytics tab shows a bell. The download link works once, for five minutes,
 for whoever made it. Downloads and confirmations are recorded in
-`backups/backup-status.json`. Committing the vault
+`backups/backup-status.json`. Every backup is also listed on the admin's
+**Logs** page: Back up now with who made it, a confirmed upload, and the daily
+backup as Automatic. Committing the vault
 (`python scripts/vault.py lock`), which a pipeline run also updates, is still a
 second copy.
 

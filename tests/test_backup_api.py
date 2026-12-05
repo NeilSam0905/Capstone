@@ -10,6 +10,9 @@ The Update Analytics tab's "Back up the database" card (backend/app.py
     and returns a link that downloads that copy once, to whoever made it;
   - with no Google Drive folder, the reminder stays on until staff confirm
     they put the downloaded copy in Google Drive themselves.
+  - every backup is listed in the Logs page (Edit_Log, action 'backup'):
+    Back up now with who made it, a confirmed upload, and the server's
+    daily backup with no user; a refused backup leaves no line.
 ------------------------------------------------------------------
 """
 import os
@@ -111,3 +114,48 @@ def test_without_drive_the_reminder_waits_for_a_confirmed_upload(api_no_drive):
     assert api_no_drive.get("/api/backup/status").get_json()["due"]
     out = api_no_drive.post("/api/backup/confirm").get_json()
     assert out["ok"] and not out["status"]["due"] and out["status"]["last_confirmed_upload"]
+
+
+def backup_lines(path):
+    c = sqlite3.connect(path)
+    try:
+        return c.execute("SELECT username, admin_confirmed, action, change_type, target, new_value "
+                         "FROM Edit_Log WHERE action = 'backup' ORDER BY log_id").fetchall()
+    except sqlite3.OperationalError:          # no Edit_Log yet: nothing logged
+        return []
+    finally:
+        c.close()
+
+
+def test_back_up_now_is_listed_in_the_logs(api):
+    sign_in(api, "staff")
+    api.post("/api/backup/now")                                         # refused: no line
+    assert backup_lines(dbmod.DB_PATH) == []
+    body = api.post("/api/backup/now", headers=ADMIN).get_json()
+    [(user, confirmed, action, kind, target, outcome)] = backup_lines(dbmod.DB_PATH)
+    assert (user, confirmed, action, kind, target) == ("staff", 1, "backup", "Database backup", body["file"])
+    assert f"USTore Backups › {TODAY}" in outcome
+
+    sign_in(api, "admin")
+    logs = api.get("/api/logs?action=backup").get_json()
+    assert logs["total"] == 1 and logs["entries"][0]["action"] == "backup"
+    assert api.get("/api/logs?action=edit").get_json()["total"] == 0
+
+
+def test_a_confirmed_upload_is_listed_in_the_logs(api_no_drive):
+    sign_in(api_no_drive, "admin")
+    api_no_drive.post("/api/backup/now")
+    api_no_drive.post("/api/backup/confirm")
+    lines = backup_lines(dbmod.DB_PATH)
+    assert [l[0] for l in lines] == ["admin", "admin"]
+    assert "not in Google Drive yet" in lines[0][5]
+    assert lines[1][4] == "Google Drive" and lines[1][5].startswith("Put in Google Drive by hand")
+
+
+def test_the_daily_backup_is_listed_with_no_user(api, tmp_path):
+    sched = backup.BackupSchedule(log=lambda m: None, db_path=dbmod.DB_PATH, backup_dir=api.backups,
+                                  drive=api.drive, on_backup=backend.log_scheduled_backup)
+    copied = sched.run_once()
+    [(user, confirmed, action, kind, target, outcome)] = backup_lines(dbmod.DB_PATH)
+    assert user is None and confirmed == 0 and action == "backup" and target == copied.name
+    assert outcome.startswith("Daily automatic backup") and copied.parent.name in outcome

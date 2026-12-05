@@ -70,7 +70,8 @@ def main():
                  "    pip install -r backend/requirements.txt")     # QA-028
     attach_dashboard(backend.app)
     if not args.no_backup:
-        backup.BackupSchedule(log=lambda msg: print(msg, flush=True)).start()
+        backup.BackupSchedule(log=lambda msg: print(msg, flush=True),
+                              on_backup=backend.log_scheduled_backup).start()
     shown = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
     print(f"USTore: http://{shown}:{args.port}  (Ctrl+C to stop)", flush=True)
     serve(backend.app, host=args.host, port=args.port, threads=args.threads)
