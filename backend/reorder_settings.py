@@ -92,11 +92,16 @@ def eoq(annual, ordering, holding):
     return 0.0
 
 
-def _total_cost(annual, ordering, holding, q):
-    """step5_prescriptive.total_cost: TC(Q) = (D/Q)*S + (Q/2)*H."""
+def total_cost(annual, ordering, holding, q):
+    """step5_prescriptive.total_cost: TC(Q) = (D/Q)*S + (Q/2)*H, pesos a
+    year of ordering and holding when every order is Q units. None without
+    every input."""
     if not q or q <= 0 or not annual or not ordering or not holding:
         return None
     return (annual / q) * ordering + (q / 2.0) * holding
+
+
+_total_cost = total_cost
 
 
 def calculated(item):

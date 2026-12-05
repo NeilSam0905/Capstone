@@ -60,7 +60,13 @@ before (Paskuhan's busiest day is the eve), against a recorded regular day.
 
 Only a rush event gets an order plan, over the event and the day before, with
 the average of its years as the lift - and not one inside an enrollment or
-start-of-term window, which already plans for those days. Read-only.
+start-of-term window, which already plans for those days.
+
+Popular then (Dec 2026: the plan's list repeated Reorder Now). Each item also
+carries what it sold on the same period's days in earlier years - the days the
+lift is measured on (past_dates) - in total and per such day, beside its usual
+daily rate, so the page can lead with what actually sells in that period. The
+figures describe the past; the plan above is unchanged. Read-only.
 """
 import math
 import os
@@ -311,7 +317,8 @@ def upcoming_events(events, days, today, published_end, horizon=HORIZON_DAYS):
             yr = p["start"][:4]
             if yr not in years:                    # the first matching entry of that year
                 value, n = _effect(days, base, p["start"], p["end"])
-                years[yr] = {"start": p["start"], "name": p["name"], "value": value, "recorded_days": n}
+                years[yr] = {"start": p["start"], "end": p["end"], "name": p["name"], "value": value,
+                             "recorded_days": n}
         hist = [years[y] for y in sorted(years)]
         vals = [h["value"] for h in hist if h["value"] is not None]
         out.append({
@@ -340,9 +347,41 @@ def event_windows(events, busy_windows):
             "kind": "event", "label": ev["name"], "start": start, "end": ev["end"],
             "days": (date.fromisoformat(ev["end"]) - date.fromisoformat(start)).days + 1,
             "estimated": ev["estimated"], "from_start": None,
-            "lift": ev["lift"], "past_days": ev["past_days"],
+            "lift": ev["lift"], "past_days": ev["past_days"], "years": ev.get("years", []),
         })
     return out
+
+
+# ------------------------------------------------------- popular then
+
+def past_dates(window, days, today):
+    """The recorded days of this busy period in earlier years, ISO, oldest
+    first - the days its lift is measured on: every earlier recorded day of
+    an enrollment or start-of-term kind, or an event's tallied years over the
+    event and the day before (as _effect measures them)."""
+    rec = days[days["recorded"]]
+    if window["kind"] in BUSY:
+        idx = list(rec.index[rec["kind"] == window["kind"]])
+    else:
+        idx = []
+        for y in window.get("years", []):
+            lo = date.fromisoformat(y["start"]) - timedelta(days=EVE_DAYS)
+            idx.extend(rec.loc[str(lo):y["end"]].index)
+    return sorted({d.date().isoformat() for d in idx if d.date().isoformat() < today})
+
+
+def units_on(con, dates):
+    """{product_id: units sold} over the given days: sales only, bulk and
+    organization orders included, as day_kinds counts a day's units."""
+    if not dates:
+        return {}
+    marks = ",".join("?" * len(dates))
+    return {pid: float(u or 0) for pid, u in con.execute(f"""
+        SELECT f.product_id, SUM(f.quantity_sold)
+        FROM Fact_Sales f JOIN Dim_Date d ON d.date_id = f.date_id
+        WHERE LOWER(COALESCE(f.transaction_type, 'sale')) = 'sale'
+          AND d.calendar_date IN ({marks})
+        GROUP BY f.product_id""", dates)}
 
 
 def season_plan(con, items, today, published_end=None, lifts=None, events=None):
@@ -366,8 +405,20 @@ def season_plan(con, items, today, published_end=None, lifts=None, events=None):
                     else (p["next_reorder"] or {}).get("date", "9999"))
             return STATUS_ORDER[p["status"]], when, -(p["rush_order"] or 0), p["item_name"]
         plans.sort(key=key)
+        # What each item sold on this period's days in earlier years, so the
+        # page can show what sells then, not only what is short.
+        past = past_dates(w, days, today)
+        sold = units_on(con, past)
+        for p in plans:
+            u = sold.get(p["product_id"], 0.0)
+            p["past_units"] = u
+            p["past_per_day"] = u / len(past) if past else None
         rush = [p for p in plans if p["status"] in ("rush_now", "rush_by")]
         w.update(
+            history_days=len(past),
+            history_from=past[0] if past else None,
+            history_to=past[-1] if past else None,
+            n_popular=sum(1 for p in plans if p["past_units"] > 0),
             items=plans,
             n_rush=len(rush),
             n_rush_now=sum(1 for p in rush if p["status"] == "rush_now"),

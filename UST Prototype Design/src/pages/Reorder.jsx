@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { getStockPosition, getReorderAlerts, getReorderMethod, getReorderSeason } from '../services/dataService';
+import {
+  getStockPosition, getReorderAlerts, getReorderMethod, getReorderSeason, getProductMovement,
+} from '../services/dataService';
+import { MonthBars } from '../components/charts';
 import OrderAheadModal from '../components/OrderAhead';
 import ItemHistory from '../components/ItemHistory';
 import { ORDER_AHEAD_ANCHOR } from '../config';
@@ -13,7 +16,9 @@ import Pending, { Loading, PendingValue } from '../components/Pending';
 import ReorderWhatIf from '../components/ReorderWhatIf';
 import ReorderSettings from '../components/ReorderSettings';
 import Modal from '../components/Modal';
-import { num, usDate, dateRange, stockNote, FSN_TONE, FSN_LABEL } from '../lib/format';
+import {
+  num, usDate, dateRange, stockNote, peso as pesoWhole, shortMonth, longMonth, FSN_TONE, FSN_LABEL,
+} from '../lib/format';
 
 /** Fast, Slow, then Non-Moving: the order the recommendations table opens in. */
 const CLASS_ORDER = { F: 0, S: 1, N: 2 };
@@ -26,8 +31,10 @@ const STATUS = {
   All:         { label: 'All Statuses',    test: () => true },
   reorder:     { label: 'Reorder now',     test: i => !!i.needs_reorder },
   approaching: { label: 'Approaching ROP', test: i => !!i.approaching_rop },
-  ok:          { label: 'Stock is fine',   test: i => i.current_stock != null && !i.needs_reorder && !i.approaching_rop },
+  ok:          { label: 'Stock is fine',   test: i => i.policy_state === 'priced' && i.current_stock != null && !i.needs_reorder && !i.approaching_rop },
   uncounted:   { label: 'No stock count',  test: i => i.current_stock == null },
+  // Too few sale days for a selling rate: no reorder point to test stock against.
+  norop:       { label: 'No reorder point', test: i => i.policy_state !== 'priced' },
 };
 
 /**
@@ -38,7 +45,12 @@ const STATUS = {
  *   What to Order    THE list. It opens on the items to reorder now, most
  *                    urgent first, with the total to order under it - what the
  *                    old Priority card showed - and its Status filter widens it
- *                    to every item (the old Recommendations table). Its row of
+ *                    to every item (the old Recommendations table). The items
+ *                    are on the left; the picked one's details on the right,
+ *                    in plain words: what to do, the sales at stake if the
+ *                    store waits, and how the app decided (Dec 2026: a row of
+ *                    lead time, safety stock, ROP and EOQ columns said what
+ *                    the figures were, not what to do with them). Its row of
  *                    buttons opens everything else as a dialog:
  *                      Plan Ahead            ordering ahead of busy periods
  *                      Stock Position        every counted item's stock
@@ -79,9 +91,8 @@ export default function Reorder({ filters }) {
 
   const alertItems = alerts?.available ? alerts.data.items : [];
   // step5 marks every reorder figure provisional while costs and lead times are
-  // estimates (Dim_Parameters); the README requires the page to say so, since
-  // these numbers are quoted in Chapter 4 (QA-031).
-  const provisional = alertItems.some(i => i.is_provisional);
+  // estimates (Dim_Parameters). The list no longer carries a Provisional tag
+  // (Dec 2026: too much text); How It's Worked Out still says so.
   const summary = alerts?.available ? alerts.data.summary : null;
   const next = season?.available ? season.windows?.[0] : null;
 
@@ -134,80 +145,10 @@ export default function Reorder({ filters }) {
     },
   ];
 
-  const alertColumns = [
-    ...(urgentFirst ? [{
-      key: 'rank', label: '#', width: '4%',
-      render: v => <span className={'rank' + (v <= 3 ? ' is-top' : '')}>{v}</span>,
-    }] : []),
-    {
-      key: 'item_name', label: 'Product Name', strong: true, width: urgentFirst ? '20%' : '23%',
-      render: (v, row) => (
-        <span className="stock-item">
-          <button type="button" className="item-link cell-trunc" title={`${v}: show its sales history`}
-                  onClick={() => setHistory(row)}>{v}</button>
-          {row.adjusted && (
-            <span className="tag tag--gold"
-                  title={'Uses saved settings'
-                    + (row.adjusted.changed_by ? ` set by ${row.adjusted.changed_by}` : '')
-                    + (row.adjusted.note ? `: ${row.adjusted.note}` : '')}>
-              Adjusted
-            </span>
-          )}
-        </span>
-      ),
-    },
-    {
-      key: 'supplier_name', label: 'Supplier', width: urgentFirst ? '14%' : '16%',
-      render: v => <span className="cell-trunc" title={v || 'Unattributed'}>{v || <span className="muted">Unattributed</span>}</span>,
-    },
-    {
-      key: 'fsn_class', label: 'Class', width: '8%',
-      render: v => v
-        ? <span className={`tag tag--${FSN_TONE[v] || 'info'}`}>{FSN_LABEL[v] || v}</span>
-        : <span className="muted">—</span>,
-    },
-    { key: 'lead_time_days', label: 'Lead Time', num: true, width: '6%', render: v => `${v}d` },
-    {
-      key: 'current_stock', label: 'On Hand', num: true, width: '7%',
-      render: (v, row) => v == null ? <span className="muted">—</span> : <span title={stockNote(row)}>{num(v)}</span>,
-    },
-    { key: 'safety_stock', label: 'Safety Stock', num: true, width: '8%', render: v => num(Math.round(v)) },
-    {
-      key: 'reorder_point', label: 'ROP', num: true, width: '6%',
-      render: (v, row) => (
-        <span style={row.current_stock != null && row.current_stock <= v ? { color: 'var(--warn)', fontWeight: 700 } : undefined}>
-          {num(Math.round(v))}
-        </span>
-      ),
-    },
-    {
-      key: 'suggested_order_qty', label: 'Order Qty', num: true, width: '8%',
-      render: (v, row) => row.needs_reorder
-        ? <span style={{ color: 'var(--warn)', fontWeight: 800 }}>{num(v)}</span>
-        : <span className="muted">—</span>,
-    },
-    {
-      // One EOQ column: the low admin-cost figure, the high goods-value one on
-      // hover. Both are explained under How It's Worked Out.
-      key: 'eoq', label: 'EOQ', num: true, width: '7%', sortable: false,
-      render: (_v, row) => (
-        <span title={row.scenarios.high_goods_value
-          ? `High goods-value cost: ${num(Math.round(row.scenarios.high_goods_value.eoq))}` : undefined}>
-          <Eoq scenario={row.scenarios.low_admin_cost} />
-        </span>
-      ),
-    },
-    {
-      // An item with no reorder point (no sale in a year) has nothing to test.
-      key: 'what_if', label: '', width: urgentFirst ? '12%' : '11%', sortable: false,
-      render: (_v, row) => row.policy_state === 'priced'
-        ? <button type="button" className="tag tag--info whatif-btn" onClick={() => setWhatIf(row)}
-                  title="Try a busy period, a bulk order, a new lead time or new costs for this item. Not saved.">
-            What if
-          </button>
-        : <span className="muted">—</span>,
-    },
-  ];
+  // The item open in the details panel: the one picked, or the list's first
+  // when the pick is filtered out (or nothing is picked yet).
+  const [picked, setPicked] = useState(null);
+  const current = shown.find(i => i.product_id === picked) ?? shown[0] ?? null;
 
   if (loading) return <Loading label="Loading stock position…" />;
 
@@ -301,11 +242,6 @@ export default function Reorder({ filters }) {
                   : <><b>{num(alertItems.length)}</b> items</>}
               </span>
               <WhatIfGuide />
-              {provisional && (
-                <span className="tag tag--warn" title="Reorder point, safety stock and EOQ rest on estimated lead times and costs (Dim_Parameters), pending the USTore site visit. Treat them as provisional.">
-                  Provisional
-                </span>
-              )}
             </span>
             <span className="ro-toolbar">
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPanel('ahead')}
@@ -369,7 +305,14 @@ export default function Reorder({ filters }) {
                   : 'No item matches those filters.'}
               </div>
             )
-            : <DataTable columns={alertColumns} data={shown} minWidth={1000} />}  {/* 1000, not 1100: fits a 1366-px window without a sideways scroll (QA-030) */}
+            : (
+              <div className="ro-split">
+                <ItemList rows={shown} current={current} ranked={urgentFirst}
+                          onPick={row => setPicked(row.product_id)} />
+                <ItemDetail row={current} onWhatIf={setWhatIf}
+                            onEdit={row => setEditing({ id: row.product_id })} />
+              </div>
+            )}
 
           {urgentFirst && due.length > 0 && (
             <div className="order-total">
@@ -378,7 +321,15 @@ export default function Reorder({ filters }) {
                 <span className="order-total__note"> · {num(due.length)} item{due.length === 1 ? '' : 's'} across{' '}
                   {num(dueSuppliers)} supplier{dueSuppliers === 1 ? '' : 's'} · most urgent first</span>
               </span>
-              <span className="order-total__val">{num(summary.suggested_units_total)} units</span>
+              <span className="order-total__val">
+                {num(summary.suggested_units_total)} units
+                {summary.php_at_stake_total > 0 && (
+                  <span className="order-total__stake"
+                        title="The sales these items could lose before a delivery ordered today arrives, at their listed prices">
+                    {pesoWhole(summary.php_at_stake_total)} in sales at stake
+                  </span>
+                )}
+              </span>
             </div>
           )}
         </div>
@@ -627,8 +578,8 @@ function WhatIfGuide() {
     <InfoTip text="What if?" label="How to use What if" width={440}>
       <div className="infotip__h">Test a change before you order</div>
       <p>
-        Every item in this table has a <b>What if</b> button. It opens that item so you can change one
-        assumption and compare the figures <b>now</b> with the figures <b>if</b> it happens.
+        Pick an item in the list and press <b>What if</b> in its details. You can change one assumption
+        and compare the figures <b>now</b> with the figures <b>if</b> it happens.
       </p>
       <div className="explain" style={{ marginTop: 10 }}>
         {rows.map(([tone, name, text]) => (
@@ -642,14 +593,226 @@ function WhatIfGuide() {
   );
 }
 
-/** EOQ cell. Struck through in muted type when it exceeds a year of demand,
- *  which under the current provisional costs is nearly every SKU - the point
- *  being that the figure is present and honest, not that it is orderable. */
-function Eoq({ scenario }) {
-  if (!scenario) return <span className="muted">—</span>;
-  return scenario.exceeds_annual_demand
-    ? <span className="muted" title="Exceeds a full year of demand — not a usable Order Quantity yet">
-        {num(scenario.eoq)}
-      </span>
-    : <span>{num(scenario.eoq)}</span>;
+/* ------------------------------------------------- list and details */
+
+/** An item's status, as the Show filter names it. */
+function statusOf(row) {
+  if (row.policy_state !== 'priced') return { label: 'No reorder point', tone: 'info' };
+  if (row.current_stock == null) return { label: 'No stock count', tone: 'info' };
+  if (row.needs_reorder) return { label: 'Reorder now', tone: 'crit' };
+  if (row.approaching_rop) return { label: 'Approaching', tone: 'warn' };
+  return { label: 'Stock is fine', tone: 'ok' };
+}
+
+/** What to Order's left side: every item the filters leave, one line each,
+ *  with the figure that matters for it - the units to order when it is due.
+ *  The up and down arrow keys move through it. */
+function ItemList({ rows, current, ranked, onPick }) {
+  const onKey = e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const btns = [...e.currentTarget.querySelectorAll('.ro-row')];
+    const at = btns.indexOf(document.activeElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const to = Math.max(0, Math.min(btns.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
+    btns[to].focus();
+    btns[to].click();
+  };
+  return (
+    <ul className="ro-list" aria-label="Items" onKeyDown={onKey}>
+      {rows.map(row => {
+        const on = row.product_id === current?.product_id;
+        return (
+          <li key={row.product_id}>
+            <button type="button" className={'ro-row' + (on ? ' is-on' : '')}
+                    aria-current={on ? 'true' : undefined} onClick={() => onPick(row)}>
+              {ranked && <span className={'rank' + (row.rank <= 3 ? ' is-top' : '')}>{row.rank}</span>}
+              <span className="ro-row__main">
+                <span className="ro-row__name">{row.item_name}</span>
+                <span className="ro-row__sub">{row.supplier_name || 'Unattributed'}</span>
+              </span>
+              <RowFigure row={row} />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function RowFigure({ row }) {
+  if (row.needs_reorder) {
+    return <span className="ro-row__fig"><b>{num(row.suggested_order_qty)}</b> to order</span>;
+  }
+  if (row.policy_state !== 'priced') return <span className="ro-row__fig">No reorder point</span>;
+  if (row.current_stock == null) return <span className="ro-row__fig">No count</span>;
+  return (
+    <span className={'ro-row__fig' + (row.approaching_rop ? ' is-near' : '')}>
+      {num(row.current_stock)} on hand
+    </span>
+  );
+}
+
+/** What to Order's right side: the picked item at a glance - the order, the
+ *  EOQ beside it with what it would save, and the figures behind them as
+ *  small boxes, with its actions (Dec 2026: fewer words; the details sit in
+ *  tooltips). Every figure is the backend's (GET /api/reorder). */
+function ItemDetail({ row, onWhatIf, onEdit }) {
+  if (!row) return null;
+  const status = statusOf(row);
+  const priced = row.policy_state === 'priced';
+  const low = row.scenarios?.low_admin_cost;
+  const high = row.scenarios?.high_goods_value;
+  return (
+    <section className="ro-detail" aria-label={`${row.item_name}: details`}>
+      <header className="ro-detail__head">
+        <h3 className="ro-detail__name">{row.item_name}</h3>
+        <div className="ro-detail__tags">
+          {row.fsn_class && (
+            <span className={`tag tag--${FSN_TONE[row.fsn_class] || 'info'}`}>
+              {FSN_LABEL[row.fsn_class] || row.fsn_class}
+            </span>
+          )}
+          <span className={`tag tag--${status.tone}`}>{status.label}</span>
+          {row.adjusted && (
+            <span className="tag tag--gold"
+                  title={'Uses saved settings'
+                    + (row.adjusted.changed_by ? ` set by ${row.adjusted.changed_by}` : '')
+                    + (row.adjusted.note ? `: ${row.adjusted.note}` : '')}>
+              Adjusted
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className="ro-boxes">
+        <OrderBox row={row} />
+        {priced && low?.eoq > 0 && (
+          <div className="ro-act ro-act--eoq"
+               title={'Economic order quantity, at the estimated ordering and holding costs'
+                 + (high?.eoq ? ` (${num(high.eoq)} with the high goods-value cost)` : '')}>
+            <div className="ro-act__k">EOQ</div>
+            <div className="ro-act__big"><b>{num(low.eoq)}</b> {Math.round(low.eoq) === 1 ? 'unit' : 'units'}</div>
+            {row.eoq_saving_php > 0 && (
+              <p title={`Ordering and holding a year: ${pesoWhole(row.cost_at_order_qty)} ordering`
+                + ` ${num(row.suggested_order_qty)} each time, ${pesoWhole(row.cost_at_order_qty - row.eoq_saving_php)}`
+                + ` ordering ${num(low.eoq)}`}>
+                Saves about <b>{pesoWhole(row.eoq_saving_php)}</b> a year
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {priced && (
+        <div className="ro-facts">
+          <Fact label="On hand" value={row.current_stock == null ? '—' : num(row.current_stock)}
+                title={stockNote(row) ?? 'No stock count yet'} />
+          <Fact label="ROP" value={num(row.reorder_point)} title="Reorder point: order when on hand is at or below this" />
+          <Fact label="Safety stock" value={num(row.safety_stock ?? 0)} />
+          <Fact label="Lead time" value={`${num(row.lead_time_days)} days`} />
+          <Fact label="Sells a day" value={row.avg_daily_demand != null ? row.avg_daily_demand.toFixed(2) : '—'} />
+        </div>
+      )}
+
+      <SalesChart row={row} />
+
+      <div className="btn-row ro-detail__actions">
+        {priced && (
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => onWhatIf(row)}
+                  title="Try a busy period, a bulk order, a new lead time or new costs for this item. Not saved.">
+            What if…
+          </button>
+        )}
+        {priced && (
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => onEdit(row)}
+                  title="Set this item's lead time, Safety Stock or costs. Saved, unlike What if.">
+            <Icon name="pencil" size={13} /> Edit settings
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The picked item's units sold each month the store tallied sales, shown in
+ *  the panel rather than behind a button (Dec 2026). Enrollment and
+ *  start-of-term months are drawn in full colour, the rest lighter, so a
+ *  seasonal item shows at a glance; hovering a bar gives the month and units.
+ *  Same data as the Sales History dialog (GET /api/products/:id/movement). */
+function SalesChart({ row }) {
+  const { data, error, stale } = useData(() => getProductMovement(row.product_id), [row.product_id]);
+  const months = data?.months ?? [];
+  const ready = data && !stale;
+  const anyBusy = months.some(m => m.busy) && data?.total_units > 0;
+  return (
+    <div className="ro-chart">
+      <div className="ro-chart__head">
+        <span className="ro-act__k">Sales history</span>
+        {ready && months.length > 0 && (
+          <span className="ro-chart__sum">
+            <b>{num(data.total_units)}</b> sold · {shortMonthYear(months[0].month)} – {shortMonthYear(months[months.length - 1].month)}
+          </span>
+        )}
+      </div>
+      <div className="ro-chart__plot">
+        {error ? <div className="hint">Could not load its sales.</div>
+          : !ready ? <Loading label="Loading its sales…" />
+          : !months.length ? <div className="hint">No sales tallied yet.</div>
+          : (
+            <MonthBars height={170} unit="sold" ariaLabel={`Units of ${row.item_name} sold each month`}
+                       data={months.map(m => ({
+                         label: shortMonth(m.month), tip: longMonth(m.month), value: m.units,
+                         mark: !!m.busy, note: BUSY_MONTH[m.busy],
+                       }))} />
+          )}
+      </div>
+      {ready && anyBusy && (
+        <div className="dwbars-legend">
+          <span><i style={{ background: 'var(--accent)' }} />Enrollment or start of term</span>
+          <span><i style={{ background: 'var(--accent)', opacity: 0.4 }} />Other months</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const BUSY_MONTH = { enrollment: 'Enrollment month', term_start: 'Start of the first term' };
+const shortMonthYear = ym => new Date(`${ym}-01T00:00:00`)
+  .toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+/** The panel's headline: the units to order now, or in two words why there
+ *  is no number. The reason sits in the tooltip. */
+function OrderBox({ row }) {
+  let big, tip;
+  if (row.policy_state !== 'priced') {
+    big = 'Decide by hand';
+    tip = 'It has not sold in the last year, so there is no reorder point to go by.';
+  } else if (row.current_stock == null) {
+    big = 'Count first';
+    tip = 'No stock count yet. Enter one in the Tally Interface.';
+  } else if (row.needs_reorder) {
+    const qty = row.suggested_order_qty;
+    big = <><b>{num(qty)}</b> {qty === 1 ? 'unit' : 'units'}</>;
+    tip = 'Brings stock back up to the reorder point plus 30 more days of sales';
+  } else {
+    big = row.approaching_rop ? 'Not yet' : 'None needed';
+    tip = row.approaching_rop ? 'Stock is close to the reorder point' : 'Stock is above the reorder point';
+  }
+  return (
+    <div className={'ro-act' + (row.needs_reorder ? '' : ' ro-act--calm')} title={tip}>
+      <div className="ro-act__k">Order</div>
+      <div className="ro-act__big">{big}</div>
+    </div>
+  );
+}
+
+/** One figure behind the order, as a small box. */
+function Fact({ label, value, title }) {
+  return (
+    <div className="ro-fact" title={title}>
+      <div className="ro-fact__k">{label}</div>
+      <div className="ro-fact__v">{value}</div>
+    </div>
+  );
 }

@@ -620,6 +620,19 @@ def _price_on(c, product_id, sheet_price, iso_date):
     return r["price_php"] if r else sheet_price
 
 
+def _prices_on(c, iso_date):
+    """Every item's listed price in force on a date, {product_id: price or
+    None}: _price_on for the whole catalogue in one query."""
+    return {r["product_id"]: r["price_php"] for r in dbmod.rows(c, """
+        SELECT p.product_id,
+               COALESCE((SELECT x.price_php FROM Item_Price_Change x
+                         WHERE x.product_id = p.product_id AND x.effective_from <= ?
+                         ORDER BY x.effective_from DESC, x.change_id DESC LIMIT 1),
+                        p.unit_price_php) AS price_php
+        FROM Dim_Product p
+    """, (iso_date,))}
+
+
 @app.get("/api/products/<int:product_id>/price")
 def get_product_price(product_id):
     """An item's listed price and its history, newest first. `sheet_price` is
@@ -1525,7 +1538,8 @@ ORDER_QTY_NOTE = (
 
 @app.get("/api/reorder")
 def get_reorder():
-    items = _reorder_items(con())
+    c = con()
+    items = _reorder_items(c)
     if items is None:
         return jsonify({
             "available": False,
@@ -1533,6 +1547,29 @@ def get_reorder():
                       "have been collected yet (Block 5, the USTore site visit).",
             "data": None,
         })
+
+    # Sales at stake: what waiting costs. The units the store would run short of
+    # before a delivery ordered today arrives, at the item's listed price - the
+    # what-if's "now" figure (whatif.units_short), so the table and the what-if
+    # agree. None without a count, a selling rate or a price.
+    prices = _prices_on(c, date.today().isoformat())
+    for i in items:
+        price = prices.get(i["product_id"])
+        short = whatif.units_short(i["avg_daily_demand"], i["lead_time_days"], i["current_stock"])
+        i["price_php"] = price
+        i["units_short"] = short
+        i["php_at_stake"] = None if short is None or price is None else short * price
+        # What EOQ would save a year against ordering the suggested quantity
+        # each time: TC(order qty) - TC(EOQ), TC(Q) = (D/Q)S + (Q/2)H, with
+        # the low admin-cost scenario's costs (after saved settings). Always
+        # >= 0, as EOQ minimises TC; it says nothing of storage, cash or how
+        # long that much stock lasts. None unless the item is due.
+        low = i["scenarios"].get("low_admin_cost") or {}
+        args = (i["annual_demand"], low.get("ordering_cost_php"), low.get("holding_cost_php_per_unit_year"))
+        at_order = reorder_settings.total_cost(*args, i["suggested_order_qty"]) if i["needs_reorder"] else None
+        at_eoq = reorder_settings.total_cost(*args, low.get("eoq"))
+        i["cost_at_order_qty"] = at_order
+        i["eoq_saving_php"] = None if at_order is None or at_eoq is None else max(0.0, at_order - at_eoq)
 
     priced = [i for i in items if i["policy_state"] == POLICY_STATE_PRICED]
     flagged = [i for i in items if i["policy_state"] == POLICY_STATE_INSUFFICIENT]
@@ -1560,6 +1597,7 @@ def get_reorder():
                 "reorder_now": len(due),
                 "approaching_rop": sum(1 for i in items if i["approaching_rop"]),
                 "suggested_units_total": sum(i["suggested_order_qty"] for i in due),
+                "php_at_stake_total": sum(i["php_at_stake"] or 0.0 for i in due),
                 "reorder_status_unknown": len(flagged),
                 "suppliers_affected": len({i["supplier_name"] for i in due if i["supplier_name"]}),
                 "review_period_days": REVIEW_PERIOD_DAYS,

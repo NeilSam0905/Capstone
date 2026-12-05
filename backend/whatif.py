@@ -107,6 +107,16 @@ def presets(lifts, enrollment_days):
     return out
 
 
+def units_short(daily, lead_time, stock, extra=0.0):
+    """The units the store would run short of before a delivery ordered today
+    arrives: the sales expected over the lead time, plus what is coming, less
+    the stock on hand. None without a count or a selling rate. The Reorder
+    table's sales at stake (GET /api/reorder) use this too, so the two agree."""
+    if stock is None or daily is None or lead_time is None:
+        return None
+    return max(0.0, daily * lead_time + extra - stock)
+
+
 def _figures(d, annual, lead_time, safety_stock, stock, extra, ordering_cost, holding_cost,
              price, review_days):
     lead_demand = d * lead_time
@@ -117,7 +127,7 @@ def _figures(d, annual, lead_time, safety_stock, stock, extra, ordering_cost, ho
     else:
         needs = stock <= rop
         order = max(0, math.ceil(round(target - stock, 6))) if needs else 0  # rounded up, as /api/reorder
-        short = max(0.0, lead_demand + extra - stock)
+        short = units_short(d, lead_time, stock, extra)
     eoq = (math.sqrt(2 * annual * ordering_cost / holding_cost)
            if annual and ordering_cost and holding_cost else None)
     return {

@@ -297,6 +297,60 @@ def test_the_endpoint_matches_the_reorder_table(real_api):
         assert r["what_if"] == r["current"]
 
 
+def test_the_table_carries_the_same_sales_at_stake(real_api):
+    """The Reorder list's details panel shows each item's sales at stake from
+    /api/reorder; they are the what-if's 'now' figures, and the summary total
+    is the sum over the items to reorder now."""
+    data = real_api.get("/api/reorder").get_json()
+    if not data["available"]:
+        pytest.skip("step5 has not run")
+    items = data["data"]["items"]
+    due = [i for i in items if i["needs_reorder"]]
+    for i in (due or [])[:5]:
+        r = real_api.get(f"/api/reorder/{i['product_id']}/whatif").get_json()
+        assert i["price_php"] == r["price_php"]
+        assert i["units_short"] == pytest.approx(r["current"]["units_short"])
+        if r["current"]["php_at_stake"] is None:
+            assert i["php_at_stake"] is None
+        else:
+            assert i["php_at_stake"] == pytest.approx(r["current"]["php_at_stake"])
+    assert data["data"]["summary"]["php_at_stake_total"] == pytest.approx(
+        sum(i["php_at_stake"] or 0.0 for i in due))
+    # No count, no selling rate: nothing is guessed.
+    for i in items:
+        if i["current_stock"] is None or i["avg_daily_demand"] is None:
+            assert i["units_short"] is None and i["php_at_stake"] is None
+
+
+def test_the_eoq_saving_is_the_yearly_cost_gap(real_api):
+    """The details panel's EOQ saving: what ordering EOQ each time would save
+    a year against ordering the suggested quantity, both at the low
+    admin-cost scenario's costs. Only for items to reorder now; never < 0."""
+    data = real_api.get("/api/reorder").get_json()
+    if not data["available"]:
+        pytest.skip("step5 has not run")
+    items = data["data"]["items"]
+    for i in items:
+        if not i["needs_reorder"]:
+            assert i["eoq_saving_php"] is None
+            continue
+        low = i["scenarios"]["low_admin_cost"]
+        D, S, H = i["annual_demand"], low["ordering_cost_php"], low["holding_cost_php_per_unit_year"]
+        tc = lambda q: D / q * S + q / 2 * H  # noqa: E731
+        q, e = i["suggested_order_qty"], low["eoq"]
+        assert i["cost_at_order_qty"] == pytest.approx(tc(q))
+        assert i["eoq_saving_php"] == pytest.approx(max(0.0, tc(q) - tc(e)))
+        assert i["eoq_saving_php"] >= 0
+
+
+def test_units_short_is_lead_time_demand_less_stock():
+    assert whatif.units_short(4.0, 18, 50) == pytest.approx(22.0)
+    assert whatif.units_short(4.0, 18, 500) == 0
+    assert whatif.units_short(4.0, 18, 50, extra=10) == pytest.approx(32.0)
+    assert whatif.units_short(4.0, 18, None) is None
+    assert whatif.units_short(None, 18, 5) is None
+
+
 def test_the_endpoint_refuses_bad_input_and_untestable_items(real_api):
     data = real_api.get("/api/reorder").get_json()
     if not data["available"]:

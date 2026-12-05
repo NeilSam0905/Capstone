@@ -133,6 +133,34 @@ def test_only_rush_events_outside_a_busy_window_are_planned():
     assert events[1]["part_of"] == "Start of the first term"
 
 
+def test_past_dates_are_the_periods_earlier_recorded_days():
+    days = _days_frame({"2024-12-19": 1250, "2024-12-20": 410, "2025-12-18": 890, "2025-12-19": None})
+    days.loc["2025-06-10":"2025-06-12", "kind"] = "enrollment"
+    days.loc["2025-06-11", "recorded"] = False                # untallied: not part of the history
+    event = {"kind": "event", "years": [{"start": "2024-12-20", "end": "2024-12-20"},
+                                        {"start": "2025-12-19", "end": "2025-12-19"}]}
+    # The event and the day before, each year; the untallied day is left out.
+    assert sa.past_dates(event, days, "2026-11-11") == ["2024-12-19", "2024-12-20", "2025-12-18"]
+    assert sa.past_dates({"kind": "enrollment"}, days, "2026-11-11") == ["2025-06-10", "2025-06-12"]
+    # Only days before today.
+    assert sa.past_dates({"kind": "enrollment"}, days, "2025-06-11") == ["2025-06-10"]
+
+
+def test_units_on_counts_sales_only_on_the_given_days():
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.executescript("""
+        CREATE TABLE Dim_Date (date_id INTEGER PRIMARY KEY, calendar_date TEXT);
+        CREATE TABLE Fact_Sales (sale_id INTEGER PRIMARY KEY, date_id INTEGER, product_id INTEGER,
+                                 quantity_sold INTEGER, transaction_type TEXT);
+        INSERT INTO Dim_Date VALUES (1, '2025-12-18'), (2, '2025-12-19'), (3, '2025-12-20');
+        INSERT INTO Fact_Sales (date_id, product_id, quantity_sold, transaction_type) VALUES
+            (1, 7, 5, 'sale'), (2, 7, 3, NULL), (2, 7, 4, 'damaged'), (3, 7, 9, 'sale'), (1, 8, 2, 'Sale');
+    """)
+    assert sa.units_on(con, ["2025-12-18", "2025-12-19"]) == {7: 8.0, 8: 2.0}
+    assert sa.units_on(con, []) == {}
+
+
 @pytest.fixture
 def real_api(tmp_path, monkeypatch):
     if not os.path.exists(REAL_DB):
@@ -159,8 +187,13 @@ def test_season_endpoint_and_busy_months(real_api):
         assert w["start"] >= data["today"] or w["end"] >= data["today"]
         assert w["estimated"] == (w["start"] > data["calendar_end"])
         assert w["n_rush"] == sum(1 for p in w["items"] if p["status"] in ("rush_now", "rush_by"))
+        # The history is the days the lift is measured on.
+        assert w["history_days"] == w["past_days"]
+        assert w["n_popular"] == sum(1 for p in w["items"] if p["past_units"] > 0)
         for p in w["items"]:
             assert p["reorder_point"] == reorder[p["product_id"]]["reorder_point"]
+            if w["history_days"]:
+                assert p["past_per_day"] == pytest.approx(p["past_units"] / w["history_days"])
             if p["status"] == "uncounted":
                 assert p["current_stock"] is None
     some = next(iter(reorder))

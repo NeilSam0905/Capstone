@@ -22,6 +22,7 @@ const count = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
  * the busy ones, a regular order whenever it reaches its reorder point - which
  * gives the day it will reach its reorder point, and any EXTRA it needs so the
  * rush does not take it under its safety stock, with the day to order that by.
+ * The list opens on what sold most on the same period's days in earlier years.
  *
  * Dates past the published school calendar are last year's, a year on, and
  * say so.
@@ -30,14 +31,6 @@ const count = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
 const fmt = (iso, opts = { month: 'short', day: 'numeric' }) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', opts);
 const withYear = iso => fmt(iso, { month: 'short', day: 'numeric', year: 'numeric' });
-
-const STATUS = {
-  rush_now: { tone: 'crit', text: () => 'Order extra now' },
-  rush_by:  { tone: 'warn', text: p => `Order extra by ${fmt(p.order_by)}` },
-  reorder:  { tone: 'info', text: p => `Reorder ${fmt(p.next_reorder.date)}` },
-  covered:  { tone: 'ok',   text: () => 'Covered' },
-  uncounted: { tone: null,  text: () => 'No count' },
-};
 
 /** Plan Ahead, a dialog opened from Reorder Alerts (and the Overview's
  *  banner). Two tabs, so it opens on the one thing to act on: the Order Plan
@@ -88,66 +81,102 @@ export default function OrderAheadModal({ open, onClose, onHistory }) {
     );
   }
   return (
-    <Modal open onClose={onClose} width={1180} title="Plan Ahead — Busy Periods"
-           subtitle="What to order before enrollment, the start of term and Paskuhan, so stock is on the shelf in time.">
+    <Modal open onClose={onClose} width={1180} title="Busy Periods" className="ahead-modal">
       {body}
     </Modal>
   );
 }
 
-/** The Order Plan tab: one busy period, its figures and its items. */
+/** A selling rate: '0.33', '4.96', '22.4'. */
+const rate = v => (v == null ? '—' : v < 10 ? v.toFixed(2) : v.toFixed(1));
+
+/** How much more an item sold a day in this period than on a normal day:
+ *  its average a day then over its average a day across the last year. */
+const vsNormal = p => (p.past_per_day && p.avg_daily_demand ? p.past_per_day / p.avg_daily_demand : null);
+
+/** A multiple of normal sales as the increase over them: 4.06 -> '+306%',
+ *  0.8 -> '−20%'. 1,000% or more reads 'Over 1,000%', since past that it
+ *  mostly reflects one bulk order on so few days. */
+function increase(x) {
+  const pct = (x - 1) * 100;
+  if (pct >= 1000) return 'Over 1,000%';
+  return `${pct < 0 ? '−' : '+'}${num(Math.abs(pct))}%`;
+}
+
+/** An item's increase in this period over a normal day: a gold tag from
+ *  +50%, plain text below that. The two rates are in the tooltip. */
+function VsNormal({ p }) {
+  const x = vsNormal(p);
+  if (x == null) return <span className="muted">—</span>;
+  const tip = `${rate(p.past_per_day)} a day then, ${rate(p.avg_daily_demand)} a day normally`;
+  return x >= 1.5
+    ? <span className="tag tag--gold" title={tip}>{increase(x)}</span>
+    : <span className="muted" title={tip}>{increase(x)}</span>;
+}
+
+/** Days from `today` to a period's first day, for reading: 'Under way',
+ *  'Tomorrow', '12 days'. */
+function startsIn(today, start) {
+  const n = Math.round((new Date(`${start}T00:00:00`) - new Date(`${today}T00:00:00`)) / 86400000);
+  if (n <= 0) return 'Under way';
+  return n === 1 ? 'Tomorrow' : `${num(n)} days`;
+}
+
+/** The Order Plan tab: one busy period, its figures and its items. It opens
+ *  on what sold most on the same period's days in earlier years (Dec 2026: a
+ *  list of the items short of stock repeated Reorder Now), each with how much
+ *  more it sold then than normally and its stock; "All" lists every item. */
 function OrderPlan({ data, w, windows, pick, setPick, showAll, setShowAll, onHistory }) {
-  const acting = w.items.filter(p => p.status !== 'covered' && p.status !== 'uncounted');
-  const rows = (showAll ? w.items : acting).map(p => ({ ...p, rowKey: `oa${p.product_id}` }));
+  const withVs = w.items.map(p => ({ ...p, vs_normal: vsNormal(p) }));
+  const popular = withVs
+    .filter(p => p.past_units > 0)
+    .sort((a, b) => b.past_units - a.past_units || a.item_name.localeCompare(b.item_name))
+    .map((p, n) => ({ ...p, rank: n + 1 }));
+  const rows = showAll ? withVs : popular;
+  const then = w.history_days
+    ? `on the ${count(w.history_days, 'tallied day')} of past ${w.label}`
+      + (w.history_from ? ` (${fmt(w.history_from, { month: 'short', year: 'numeric' })}`
+        + ` – ${fmt(w.history_to, { month: 'short', year: 'numeric' })})` : '')
+    : '';
 
   const columns = [
+    ...(showAll ? [] : [{
+      key: 'rank', label: '#', width: '5%',
+      render: v => <span className={'rank' + (v <= 3 ? ' is-top' : '')}>{v}</span>,
+    }]),
     {
-      key: 'item_name', label: 'Item', strong: true, width: '24%',
+      key: 'item_name', label: 'Item', strong: true, width: showAll ? '39%' : '34%',
       render: (v, p) => (
         <button type="button" className="item-link cell-trunc" title={`${v}: show its sales history`}
                 onClick={() => onHistory?.(p)}>{v}</button>
       ),
     },
     {
-      key: 'fsn_class', label: 'Class', width: '9%',
+      key: 'fsn_class', label: 'Class', width: '10%',
       render: v => (v ? <span className={`tag tag--${FSN_TONE[v] || 'info'}`}>{FSN_LABEL[v] || v}</span> : '—'),
     },
     {
-      key: 'current_stock', label: 'On Hand', num: true, width: '9%',
-      render: (v, p) => (v == null ? <span className="muted">—</span>
+      key: 'past_units', num: true, width: '12%',
+      label: <span title={`Units sold ${then}`}>Sold Then</span>,
+      render: v => (v ? num(v) : <span className="muted">—</span>),
+    },
+    {
+      key: 'vs_normal', width: '15%',
+      label: <span title={`How much more it sold a day ${then} than on a normal day this past year`}>
+        Increased By</span>,
+      render: (_v, p) => <VsNormal p={p} />,
+    },
+    {
+      key: 'current_stock', label: 'On Hand', num: true, width: '10%',
+      render: (v, p) => (v == null ? <span className="muted" title="No stock count yet">—</span>
         : <span title={stockNote(p)}>{num(v)}</span>),
     },
-    { key: 'reorder_point', label: 'ROP', num: true, width: '7%', render: v => num(Math.round(v)) },
     {
-      key: 'next_reorder', label: 'Reaches ROP', width: '14%',
-      render: v => (v
-        ? <span title={`Order ${num(v.qty)} then; it arrives ${withYear(v.arrives)}`}>
-            {fmt(v.date)} <span className="muted">· {num(v.qty)}</span>
-          </span>
-        : <span className="muted">—</span>),
-    },
-    {
-      key: 'lowest_in_window', label: 'Lowest in Rush', num: true, width: '11%',
-      render: (v, p) => (v == null ? <span className="muted">—</span>
-        : <span className={v < p.safety_stock ? 'ahead__low' : undefined}
-                title={`Safety stock ${num(Math.round(p.safety_stock))}`}>{num(Math.max(0, Math.round(v)))}</span>),
-    },
-    {
-      key: 'rush_order', label: 'Extra for Rush', num: true, width: '11%',
+      key: 'rush_order', label: 'Extra for Rush', num: true, width: '14%',
       render: (v, p) => (p.status === 'uncounted'
         ? <span className="muted" title={`The rush itself needs about ${num(Math.round(p.window_need))}, safety stock included`}>
-            count first</span>
+            —</span>
         : v ? <b>{num(v)}</b> : <span className="muted">—</span>),
-    },
-    {
-      key: 'status', label: 'What To Do', width: '15%', sortable: false,
-      render: (v, p) => {
-        const s = STATUS[v];
-        return s.tone
-          ? <span className={`tag tag--${s.tone}`} title={p.arrives_late && v.startsWith('rush')
-              ? 'Ordered today it would still arrive after the rush starts' : undefined}>{s.text(p)}</span>
-          : <span className="muted">{s.text(p)}</span>;
-      },
     },
   ];
 
@@ -165,55 +194,50 @@ function OrderPlan({ data, w, windows, pick, setPick, showAll, setShowAll, onHis
         </div>
       </div>
 
-      <p className="hint" style={{ margin: '0 0 12px' }}>
-        {w.kind === 'event'
-          ? <>{w.label} and the day before sold <b>{w.lift.toFixed(2)}×</b> a regular day on average
-            ({count(w.past_days, 'tallied day')} in past years), a rough guide with so few days.</>
-          : <>{w.label} days sell <b>{w.lift.toFixed(2)}×</b> a regular day ({num(w.past_days)} tallied days so far).</>}
-        {w.estimated && <> The school calendar is published to {withYear(data.calendar_end)}, so these dates are last
+      {w.estimated && (
+        <p className="hint" style={{ margin: '0 0 12px' }}>
+          The school calendar is published to {withYear(data.calendar_end)}, so these dates are last
           year&rsquo;s{w.from_start ? <> ({windowDates({ start: w.from_start, end: shiftBack(w.end) })})</> : null} a year
-          on.</>}
-      </p>
+          on.
+        </p>
+      )}
 
       <div className="avp-stats">
         <div className="avp-stat">
-          <span className="avp-stat__label">Reach their reorder point first</span>
-          <span className="avp-stat__val">{count(w.n_reorder, 'item')}</span>
-          <span className="avp-stat__sub">before the rush ends · order them as usual, on the dates below</span>
+          <span className="avp-stat__label">Sold most then</span>
+          {popular.length
+            ? <span className="avp-stat__val avp-stat__val--name" title={popular[0].item_name}>
+                {popular[0].item_name}
+              </span>
+            : <span className="avp-stat__val">—</span>}
         </div>
         <div className="avp-stat">
-          <span className="avp-stat__label">Need extra for the rush</span>
-          <span className={`avp-stat__val${w.n_rush ? ' is-crit' : ' is-ok'}`}>
-            {w.n_rush ? `${count(w.n_rush, 'item')} · ${count(w.rush_units, 'unit')}` : 'None'}
-          </span>
-          <span className="avp-stat__sub">
-            {w.n_rush
-              ? <>order by {withYear(w.earliest_order_by)}{w.n_rush_now ? `, ${num(w.n_rush_now)} of them now` : ''}</>
-              : 'the regular reorders cover it'}
-          </span>
+          <span className="avp-stat__label">Starts in</span>
+          <span className="avp-stat__val">{startsIn(data.today, w.start)}</span>
         </div>
         <div className="avp-stat">
-          <span className="avp-stat__label">Not counted</span>
-          <span className="avp-stat__val">{count(w.n_uncounted, 'item')}</span>
-          <span className="avp-stat__sub">no stock to project from · count them in the Tally Interface</span>
+          <span className="avp-stat__label">Store sales increased by</span>
+          <span className="avp-stat__val"
+                title={w.history_days ? `Against a normal day, measured on ${count(w.history_days, 'tallied day')}` : undefined}>
+            {w.lift ? increase(w.lift) : '—'}
+          </span>
         </div>
       </div>
 
       <div className="topsellers__bar" style={{ marginBottom: 8 }}>
         <div className="period-tabs period-tabs--sm" role="tablist" aria-label="Which items">
           <ActiveThumb />
-          {[[false, `To act on (${acting.length})`], [true, `All ${w.items.length}`]].map(([k, label]) => (
+          {[[false, `Popular Then (${popular.length})`], [true, `All ${w.items.length}`]].map(([k, label]) => (
             <button key={label} type="button" role="tab" aria-selected={showAll === k}
                     className={'period-tab' + (showAll === k ? ' is-active' : '')} onClick={() => setShowAll(k)}>
               {label}
             </button>
           ))}
         </div>
-        <span className="hint">Click an item for its sales history</span>
       </div>
       {rows.length
-        ? <DataTable columns={columns} data={rows} pageSize={10} minWidth={980} />
-        : <div className="empty">Every counted item has enough stock through this period.</div>}
+        ? <DataTable key={`${pick}:${showAll}`} columns={columns} data={rows} pageSize={10} minWidth={980} />
+        : <div className="empty">No sales were tallied on this period&rsquo;s days in past years.</div>}
     </>
   );
 }
