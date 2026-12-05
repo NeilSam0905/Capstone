@@ -17,7 +17,7 @@ import ReorderWhatIf from '../components/ReorderWhatIf';
 import ReorderSettings from '../components/ReorderSettings';
 import Modal from '../components/Modal';
 import {
-  num, usDate, dateRange, stockNote, peso as pesoWhole, shortMonth, longMonth, FSN_TONE, FSN_LABEL,
+  num, usDate, localIsoDate, dateRange, stockNote, peso as pesoWhole, shortMonth, longMonth, FSN_TONE, FSN_LABEL,
 } from '../lib/format';
 
 /** Fast, Slow, then Non-Moving: the order the recommendations table opens in. */
@@ -47,8 +47,8 @@ const STATUS = {
  *                    old Priority card showed - and its Status filter widens it
  *                    to every item (the old Recommendations table). The items
  *                    are on the left; the picked one's details on the right,
- *                    in plain words: what to do, the sales at stake if the
- *                    store waits, and how the app decided (Dec 2026: a row of
+ *                    in plain words: what to do, when an order placed now
+ *                    would arrive, and how the app decided (Dec 2026: a row of
  *                    lead time, safety stock, ROP and EOQ columns said what
  *                    the figures were, not what to do with them). Its row of
  *                    buttons opens everything else as a dialog:
@@ -318,17 +318,9 @@ export default function Reorder({ filters }) {
             <div className="order-total">
               <span className="order-total__label">
                 Total to Order
-                <span className="order-total__note"> · {num(due.length)} item{due.length === 1 ? '' : 's'} across{' '}
-                  {num(dueSuppliers)} supplier{dueSuppliers === 1 ? '' : 's'} · most urgent first</span>
               </span>
               <span className="order-total__val">
                 {num(summary.suggested_units_total)} units
-                {summary.php_at_stake_total > 0 && (
-                  <span className="order-total__stake"
-                        title="The sales these items could lose before a delivery ordered today arrives, at their listed prices">
-                    {pesoWhole(summary.php_at_stake_total)} in sales at stake
-                  </span>
-                )}
               </span>
             </div>
           )}
@@ -663,6 +655,20 @@ function ItemDetail({ row, onWhatIf, onEdit }) {
   const priced = row.policy_state === 'priced';
   const low = row.scenarios?.low_admin_cost;
   const high = row.scenarios?.high_goods_value;
+  const hasEoq = priced && low?.eoq > 0;
+  // The figures behind the two boxes, inside them: the stock position under
+  // Order, the selling rate and delivery time (what EOQ and the ROP are
+  // worked out from) under EOQ - or all under Order when there is no EOQ.
+  const stockFacts = [
+    { label: 'On hand', value: row.current_stock == null ? '—' : num(row.current_stock),
+      title: stockNote(row) ?? 'No stock count yet' },
+    { label: 'ROP', value: num(row.reorder_point), title: 'Reorder point: order when on hand is at or below this' },
+    { label: 'Safety stock', value: num(row.safety_stock ?? 0) },
+  ];
+  const rateFacts = [
+    { label: 'Sells a day', value: row.avg_daily_demand != null ? row.avg_daily_demand.toFixed(2) : '—' },
+    { label: 'Lead time', value: `${num(row.lead_time_days)} days` },
+  ];
   return (
     <section className="ro-detail" aria-label={`${row.item_name}: details`}>
       <header className="ro-detail__head">
@@ -686,12 +692,12 @@ function ItemDetail({ row, onWhatIf, onEdit }) {
       </header>
 
       <div className="ro-boxes">
-        <OrderBox row={row} />
-        {priced && low?.eoq > 0 && (
+        <OrderBox row={row} facts={priced && (hasEoq ? stockFacts : [...stockFacts, ...rateFacts])} />
+        {hasEoq && (
           <div className="ro-act ro-act--eoq"
                title={'Economic order quantity, at the estimated ordering and holding costs'
                  + (high?.eoq ? ` (${num(high.eoq)} with the high goods-value cost)` : '')}>
-            <div className="ro-act__k">EOQ</div>
+            <div className="ro-act__k"><Icon name="peso" size={12} />EOQ</div>
             <div className="ro-act__big"><b>{num(low.eoq)}</b> {Math.round(low.eoq) === 1 ? 'unit' : 'units'}</div>
             {row.eoq_saving_php > 0 && (
               <p title={`Ordering and holding a year: ${pesoWhole(row.cost_at_order_qty)} ordering`
@@ -700,20 +706,10 @@ function ItemDetail({ row, onWhatIf, onEdit }) {
                 Saves about <b>{pesoWhole(row.eoq_saving_php)}</b> a year
               </p>
             )}
+            <BoxFacts facts={rateFacts} />
           </div>
         )}
       </div>
-
-      {priced && (
-        <div className="ro-facts">
-          <Fact label="On hand" value={row.current_stock == null ? '—' : num(row.current_stock)}
-                title={stockNote(row) ?? 'No stock count yet'} />
-          <Fact label="ROP" value={num(row.reorder_point)} title="Reorder point: order when on hand is at or below this" />
-          <Fact label="Safety stock" value={num(row.safety_stock ?? 0)} />
-          <Fact label="Lead time" value={`${num(row.lead_time_days)} days`} />
-          <Fact label="Sells a day" value={row.avg_daily_demand != null ? row.avg_daily_demand.toFixed(2) : '—'} />
-        </div>
-      )}
 
       <SalesChart row={row} />
 
@@ -783,36 +779,62 @@ const shortMonthYear = ym => new Date(`${ym}-01T00:00:00`)
 
 /** The panel's headline: the units to order now, or in two words why there
  *  is no number. The reason sits in the tooltip. */
-function OrderBox({ row }) {
-  let big, tip;
+function OrderBox({ row, facts }) {
+  // `detail` is the line under the figure, as the EOQ box has: what the
+  // order is made of, or why there is none.
+  let big, tip, detail;
   if (row.policy_state !== 'priced') {
     big = 'Decide by hand';
     tip = 'It has not sold in the last year, so there is no reorder point to go by.';
+    detail = <p>No sales in the last year, so there is no reorder point to go by.</p>;
   } else if (row.current_stock == null) {
     big = 'Count first';
     tip = 'No stock count yet. Enter one in the Tally Interface.';
+    detail = <p>No stock count yet. Enter one in the Tally Interface.</p>;
   } else if (row.needs_reorder) {
     const qty = row.suggested_order_qty;
     big = <><b>{num(qty)}</b> {qty === 1 ? 'unit' : 'units'}</>;
     tip = 'Brings stock back up to the reorder point plus 30 more days of sales';
+    // When it lands if ordered now: the lead time on from today, in the
+    // store's time.
+    const arrives = row.lead_time_days != null ? new Date() : null;
+    if (arrives) arrives.setDate(arrives.getDate() + Math.round(row.lead_time_days));
+    detail = arrives && (
+      <p title={`${num(row.lead_time_days)} days lead time`}>
+        If ordered now, arrives <b>{usDate(localIsoDate(arrives))}</b>
+      </p>
+    );
   } else {
     big = row.approaching_rop ? 'Not yet' : 'None needed';
     tip = row.approaching_rop ? 'Stock is close to the reorder point' : 'Stock is above the reorder point';
+    detail = (
+      <p>
+        {row.approaching_rop ? 'Close to' : 'Above'} the ROP of <b>{num(row.reorder_point)}</b>
+        {row.days_cover_remaining != null && <>, about <b>{num(Math.round(row.days_cover_remaining))}</b> days of stock left</>}
+      </p>
+    );
   }
   return (
     <div className={'ro-act' + (row.needs_reorder ? '' : ' ro-act--calm')} title={tip}>
-      <div className="ro-act__k">Order</div>
+      <div className="ro-act__k"><Icon name="box" size={12} />Order</div>
       <div className="ro-act__big">{big}</div>
+      {detail}
+      {facts && <BoxFacts facts={facts} />}
     </div>
   );
 }
 
-/** One figure behind the order, as a small box. */
-function Fact({ label, value, title }) {
+/** The figures behind a box, in a row along its foot. */
+function BoxFacts({ facts }) {
   return (
-    <div className="ro-fact" title={title}>
-      <div className="ro-fact__k">{label}</div>
-      <div className="ro-fact__v">{value}</div>
-    </div>
+    <dl className="ro-act__facts">
+      {facts.map(f => (
+        <div key={f.label} className="ro-act__fact" title={f.title}>
+          <dt>{f.label}</dt>
+          <dd>{f.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
+

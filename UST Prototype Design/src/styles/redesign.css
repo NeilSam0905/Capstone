@@ -975,7 +975,6 @@ tfoot td.subtotal { background: var(--gold-wash); font-weight: 700; color: var(-
   font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
   color: var(--text); font-weight: 800;
 }
-.order-total__note { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--muted); }
 .order-total__val {
   margin-left: auto; text-align: right;
   font-size: 17px; font-weight: 800; color: var(--gold-deep);
@@ -1794,6 +1793,24 @@ button.advisory__head:focus-visible { outline: 2px solid var(--accent); outline-
 .ro-detail__tags { display: flex; gap: 6px; flex-wrap: wrap; }
 /* The order and the EOQ, side by side; then the figures as small boxes. */
 .ro-boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+/* Order and EOQ hold the figures behind them along their foot, so the two
+   boxes line up at the bottom whatever is above. */
+.ro-act { display: flex; flex-direction: column; }
+.ro-act__facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 10px;
+  margin: auto 0 0; padding-top: 12px; border-top: 1px solid var(--gold-line);
+}
+.ro-act > :nth-last-child(2):not(.ro-act__k) { margin-bottom: 12px; }   /* the line above the figures */
+.ro-act--eoq .ro-act__facts { border-top-color: var(--info-line); }
+.ro-act--calm .ro-act__facts { border-top-color: var(--line); }
+.ro-act__fact { min-width: 0; }
+.ro-act__fact dt {
+  font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ro-act__fact dd {
+  margin: 2px 0 0; font-size: 16px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums;
+}
 .ro-act {
   padding: 14px 16px; border-radius: var(--r-sm);
   background: var(--gold-wash); border: 1px solid var(--gold-line);
@@ -1803,11 +1820,20 @@ button.advisory__head:focus-visible { outline: 2px solid var(--accent); outline-
 .ro-act__k {
   font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
 }
+/* The box's label with a small icon beside it, the size of the label's
+   letters: gold for Order, blue for EOQ, grey when nothing needs ordering. */
+.ro-act__k { display: flex; align-items: center; gap: 6px; }
+.ro-act__k > svg { flex: none; color: var(--gold-deep); }
+.ro-act--eoq .ro-act__k > svg { color: var(--info); }
+.ro-act--calm .ro-act__k > svg { color: var(--muted); }
 .ro-act__big { margin-top: 4px; font-size: 24px; font-weight: 800; color: var(--text); }
 .ro-act__big b { color: var(--gold-deep); font-variant-numeric: tabular-nums; }
 .ro-act--eoq .ro-act__big b { color: var(--info); }
 .ro-act p { margin: 4px 0 0; font-size: 13px; color: var(--text-2); }
 .ro-act p b { color: var(--ok); font-variant-numeric: tabular-nums; }
+/* The Order box's line in the order's gold; EOQ's saving stays green. */
+.ro-act:not(.ro-act--eoq) p b { color: var(--gold-deep); }
+.ro-act--calm p b { color: var(--text); }
 .ro-facts {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-top: 10px;
 }
@@ -1831,9 +1857,6 @@ button.advisory__head:focus-visible { outline: 2px solid var(--accent); outline-
 .ro-chart__sum b { color: var(--text); font-variant-numeric: tabular-nums; }
 .ro-chart__plot { margin-top: 8px; min-height: 170px; }
 .ro-chart .dwbars-legend { margin-top: 6px; }
-.order-total__stake {
-  display: block; margin-top: 2px; font-size: 12.5px; font-weight: 700; color: var(--crit);
-}
 @media (max-width: 900px) {
   .ro-split { grid-template-columns: minmax(0, 1fr); }
   .ro-list { max-height: 320px; }
