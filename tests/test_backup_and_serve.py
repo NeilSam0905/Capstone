@@ -8,6 +8,9 @@ Daily use (docs/SYSTEM_GAPS_AND_IMPROVEMENTS.md, 1.3):
     one after saving the current database first;
   - the server's schedule backs up at start when the newest copy is a day
     old, and not again until a day has passed;
+  - each copy also goes into a folder per day in Google Drive, old day
+    folders are pruned without touching anyone else's files, and the
+    reminder stays on until a copy is off this computer;
   - backend/serve.py serves the built dashboard for every non-API path, and
     never answers an /api/ path with the page.
 ------------------------------------------------------------------
@@ -16,6 +19,7 @@ import os
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -92,6 +96,74 @@ def test_schedule_backs_up_when_a_day_old_and_not_before(tmp_path):
     old = time.time() - 7200
     os.utime(first, (old, old))
     assert sched._due()                           # older than the interval
+
+
+# ------------------------------------------------- off this computer (Drive)
+
+TONIGHT = datetime(2026, 12, 5, 22, 0)
+
+
+def test_a_backup_is_copied_into_todays_drive_folder(tmp_path):
+    db, drive = tmp_path / "ustore.db", tmp_path / "My Drive" / "USTore Backups"
+    make_db(db, [2, 3]).close()
+    saved = backup.take(db, tmp_path / "backups")
+    copied = backup.copy_to_drive(saved, drive, now=TONIGHT)
+    assert copied == drive / "2026-12-05" / saved.name
+    assert total(copied) == 5
+    assert not list(drive.rglob("*.partial"))
+
+
+def test_drive_keeps_the_newest_days_and_never_deletes_other_files(tmp_path):
+    drive = tmp_path / "drive"
+    for d in ("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"):
+        (drive / d).mkdir(parents=True)
+        (drive / d / f"ustore-{d.replace('-', '')}-220000.db").write_bytes(b"x")
+    (drive / "2026-12-01" / "notes.txt").write_text("kept")     # someone's own file
+    (drive / "Other").mkdir()
+    backup.prune_drive(drive, keep_days=2)
+    left = sorted(p.relative_to(drive).as_posix() for p in drive.rglob("*"))
+    assert left == ["2026-12-01", "2026-12-01/notes.txt", "2026-12-03", "2026-12-03/ustore-20261203-220000.db",
+                    "2026-12-04", "2026-12-04/ustore-20261204-220000.db", "Other"]
+
+
+def test_drive_folder_setting():
+    assert backup.drive_dir({backup.DRIVE_ENV: "off"}) is None
+    assert backup.drive_dir({backup.DRIVE_ENV: "E:/Backups"}) == backup.Path("E:/Backups")
+    assert backup.drive_url({}) == backup.DRIVE_URL
+    assert backup.drive_url({backup.DRIVE_URL_ENV: "https://drive.google.com/x"}) == "https://drive.google.com/x"
+
+
+def test_reminder_until_a_copy_is_off_this_computer(tmp_path):
+    out = tmp_path / "backups"
+    now = datetime.now()
+    assert backup.status(out, drive=None, now=now)["due"]               # nothing anywhere
+    backup.record("download", out, when=now)
+    assert backup.status(out, drive=None, now=now)["due"]               # still only on this computer
+    backup.record("confirmed_upload", out, when=now - timedelta(hours=2))
+    s = backup.status(out, drive=None, now=now)
+    assert not s["due"] and s["last_offsite"] == s["last_confirmed_upload"]
+    later = now + timedelta(hours=backup.REMIND_AFTER_HOURS)
+    assert backup.status(out, drive=None, now=later)["due"]             # a day on: remind again
+
+
+def test_a_copy_in_drive_clears_the_reminder(tmp_path):
+    db, out, drive = tmp_path / "ustore.db", tmp_path / "backups", tmp_path / "drive"
+    make_db(db, [1]).close()
+    copied = backup.copy_to_drive(backup.take(db, out), drive)
+    s = backup.status(out, drive=drive)
+    assert not s["due"] and s["drive"]["available"] and s["drive"]["last_day"] == copied.parent.name
+    old = time.time() - (backup.REMIND_AFTER_HOURS + 1) * 3600
+    os.utime(copied, (old, old))
+    assert backup.status(out, drive=drive)["due"]
+
+
+def test_schedule_copies_each_backup_to_drive(tmp_path):
+    db, out, drive = tmp_path / "ustore.db", tmp_path / "backups", tmp_path / "drive"
+    make_db(db, [4]).close()
+    sched = backup.BackupSchedule(log=lambda m: None, db_path=db, backup_dir=out, drive=drive)
+    copied = sched.run_once()
+    assert copied is not None and total(copied) == 4
+    assert sched.run_once() is None                                      # not due again today
 
 
 def test_dashboard_route_never_answers_api_paths(tmp_path):

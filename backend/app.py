@@ -29,17 +29,22 @@ import io
 import math
 import os
 import re
+import secrets
+import sqlite3
 import statistics
 import sys
+import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, Response, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request, send_file
 from flask_cors import CORS
 
 import advisory_outlook
 import season_ahead
 import auth
+import backup
 import batch_export
 import batch_pdf
 import catalog
@@ -4599,6 +4604,78 @@ def pipeline_staleness():
         state["total_pending"] += n
         state["stale"] = state["stale"] or n > 0
     return jsonify(state)
+
+
+# ----------------------------------------------------------------- backup
+#
+# The Update Analytics tab's "Back up the database" card (backend/backup.py
+# has the how and why). Back up now makes a checked copy, puts it in today's
+# Google Drive folder when Google Drive for desktop is on this computer, and
+# hands the browser a one-time link to download it. Downloading the whole
+# database (every record, and the accounts' password hashes) needs the admin,
+# like the Logs page: the admin signed in, or the admin's password typed in
+# the confirmation dialog. The schedule in serve.py copies to Drive daily
+# without anyone clicking.
+
+BACKUP_LINK_SECONDS = 300
+_backup_links = {}                  # token -> (path, download name, user, expires)
+_backup_links_lock = threading.Lock()
+
+
+@app.get("/api/backup/status")
+def backup_status():
+    """Where the latest copies are and whether a backup is due (backup.status)."""
+    return jsonify(backup.status())
+
+
+@app.post("/api/backup/now")
+def backup_now():
+    refused = _needs_admin("Downloading a copy of the database")
+    if refused:
+        return refused
+    try:
+        saved = backup.take(dbmod.DB_PATH, backup.BACKUP_DIR, label="manual")
+    except (backup.BackupError, sqlite3.Error, OSError) as exc:
+        return jsonify({"ok": False, "error": f"The backup could not be made: {exc}"}), 500
+    drive = {"available": False, "folder": None, "day": None, "error": None}
+    try:
+        folder = backup.drive_dir()
+        if folder is not None:
+            drive.update(available=True, folder=str(folder))
+            copied = backup.copy_to_drive(saved, folder)
+            drive["day"] = copied.parent.name
+    except OSError as exc:
+        drive["error"] = f"Could not write to the Google Drive folder: {exc}"
+    name = f"ustore-backup-{datetime.now():%Y-%m-%d-%H%M}.db"
+    token = secrets.token_urlsafe(24)
+    with _backup_links_lock:
+        now = time.time()
+        for t in [t for t, v in _backup_links.items() if v[3] < now]:
+            del _backup_links[t]
+        _backup_links[token] = (saved, name, auth.current_user(), now + BACKUP_LINK_SECONDS)
+    return jsonify({"ok": True, "token": token, "file": name, "today": date.today().isoformat(),
+                    "drive": drive, "status": backup.status()})
+
+
+@app.get("/api/backup/file")
+def backup_file():
+    """The copy Back up now made, once, to whoever made it, within
+    BACKUP_LINK_SECONDS. A plain link, so the browser downloads it itself."""
+    token = request.args.get("token") or ""
+    with _backup_links_lock:
+        link = _backup_links.pop(token, None)
+    if not link or link[3] < time.time() or link[2] != auth.current_user() or not Path(link[0]).exists():
+        return jsonify({"ok": False, "error": "This download link has expired. Click Back up now again."}), 404
+    backup.record("download", backup.BACKUP_DIR, by=auth.current_user(), file=link[1])
+    return send_file(link[0], as_attachment=True, download_name=link[1], mimetype="application/octet-stream")
+
+
+@app.post("/api/backup/confirm")
+def backup_confirm():
+    """Staff confirm they put the downloaded copy in Google Drive by hand (no
+    Google Drive for desktop on this computer). Clears the reminder."""
+    backup.record("confirmed_upload", backup.BACKUP_DIR, by=auth.current_user())
+    return jsonify({"ok": True, "status": backup.status()})
 
 
 @app.get("/api/forecast/models")

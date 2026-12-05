@@ -2506,6 +2506,47 @@ button.advisory__head:focus-visible { outline: 2px solid var(--accent); outline-
   .run-hero > .btn { margin-left: 56px; }
 }
 
+/* ================================================ Back up the database
+   The same hero as the run card, a strip of three facts, then the steps
+   when the copy has to go into Google Drive by hand. */
+a.btn { text-decoration: none; }
+.card--backup .run-hero__text .hint { margin-top: 4px; }
+.card--backup .run-hero > .tag { align-self: flex-start; margin-top: 4px; }
+
+.backup-facts {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0 0 16px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--bg);
+}
+.backup-facts > div { padding: 10px 14px; min-width: 0; }
+.backup-facts > div + div { border-left: 1px solid var(--line); }
+.backup-facts dt {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+}
+.backup-facts dd { margin: 3px 0 0; font-size: 13.5px; font-weight: 700; color: var(--text); }
+
+.backup-result { margin-top: 14px; }
+
+.backup-steps {
+  margin-top: 14px; padding: 14px 16px; border-radius: var(--r-sm);
+  background: var(--info-bg); border: 1px solid var(--info-line); color: var(--text-2);
+  font-size: 13px; line-height: 1.5;
+}
+.backup-steps__title { font-weight: 800; color: var(--info); margin-bottom: 8px; }
+.backup-steps ol { list-style: none; counter-reset: step; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.backup-steps li { counter-increment: step; display: flex; gap: 10px; align-items: baseline; }
+.backup-steps li::before {
+  content: counter(step); flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
+  display: inline-grid; place-items: center; font-size: 11px; font-weight: 800;
+  background: var(--info); color: #fff;
+}
+
+@container (max-width: 640px) {
+  .backup-facts { grid-template-columns: minmax(0, 1fr); }
+  .backup-facts > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .card--backup .run-hero > .tag { margin-left: 56px; margin-top: 0; }
+}
+
 /* ========================================================================
    Motion and polish
    One vocabulary for movement, so every part of the app moves alike:
@@ -2721,3 +2762,80 @@ p, .hint, .advisory__desc, .advisory__basis, .hero__sub, .kpi__sub, .pending__bo
   .pw-field__toggle:active, .infotip__btn:active, .topbar__advisories:active,
   .kpi.is-link:active, .card.is-link:active { transform: none; }
 }
+
+/* ========================================================================
+   Tally Interface polish: one card header for every tab (icon, title in
+   sentence case, a line saying what the card is for), forms without gaps,
+   banners stacked close, and the calendar's two lists drawn alike.
+   ======================================================================== */
+.tally-banners { display: flex; flex-direction: column; gap: 8px; }
+.tally-banners:empty { display: none; }
+.tally-banners > .notice--banner { margin-bottom: 0; }
+.tally-banner { padding: 10px 14px; }
+.tally-banner__head { font-size: 13px; }
+.tally-banner__body { font-size: 12.5px; opacity: .92; }
+
+.card-title { align-items: center; gap: 12px; }
+.card-title__icon { width: 44px; height: 44px; border-radius: 12px; }
+.card-title__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.card-title__h {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 16.5px; font-weight: 800; color: var(--text); letter-spacing: -.01em; line-height: 1.25;
+  text-wrap: balance;
+}
+.card-title__sub { font-size: 12.5px; color: var(--muted); line-height: 1.4; text-wrap: pretty; }
+.tally-section .card-h { margin-bottom: 18px; align-items: flex-start; }
+.tally-section .card-h > .card-title { flex: 1 1 260px; }
+.collapse--card > summary .card-title__h { transition: color .12s; }
+.collapse > summary:hover .card-title__h { color: var(--tone-deep, var(--gold-deep)); }
+
+/* Forms: a little more air between rows, and the action row set apart */
+.tally-section .form-grid { row-gap: 18px; column-gap: 16px; }
+.form-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.form-actions { margin-top: 20px; }
+.tally-section .collapse:not(.collapse--card) > summary { padding-top: 14px; }
+
+/* Lists under a form: a small heading with the count in a pill */
+.card-list { margin-top: 20px; }
+.list-h {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+  font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2);
+}
+.list-h__n {
+  min-width: 22px; padding: 1px 7px; border-radius: 999px; text-align: center;
+  font-size: 10.5px; letter-spacing: 0; background: var(--tone-bg, var(--bg)); color: var(--tone-deep, var(--text-2));
+}
+.list-h__note { margin-left: auto; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--muted); font-size: 11.5px; }
+.tally-section .date-list li { padding: 7px 12px; }
+.date-list--events .closure__reason { color: var(--text); font-size: 12.5px; font-weight: 600; }
+
+/* Empty states: a quiet box rather than a bare line of text */
+.empty--box {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 26px 16px; border: 1px dashed var(--line); border-radius: var(--r-sm); background: var(--bg);
+}
+.empty--box > svg { color: var(--tone-deep, var(--muted)); opacity: .7; }
+.empty--sm { padding: 14px; font-size: 12.5px; }
+
+/* Calendar: a solid red Mark closed beside a plain Mark open */
+.btn--crit-solid { background: var(--crit); color: #fff; }
+.btn--crit-solid:hover { filter: brightness(.93); }
+
+/* Update Analytics: a line under the title, and a Start cue on each choice
+   so the two boxes read as buttons */
+.run-hero__sub { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.run-choice { gap: 6px; padding: 16px 18px; }
+.run-choice__go {
+  margin-top: auto; padding-top: 6px; display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12.5px; font-weight: 800; color: var(--tone-deep, var(--hvl));
+  transition: gap .12s;
+}
+.run-choice:hover:not(:disabled) .run-choice__go { gap: 9px; }
+
+@container (max-width: 640px) {
+  .form-grid--3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* An entry's type in the tally tables: "Sale (Walk-In)", "Damaged", in the
+   case it is written, not the tags' usual capitals. */
+.tag--type { text-transform: none; letter-spacing: 0; font-size: 11px; }

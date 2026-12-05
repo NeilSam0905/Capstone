@@ -286,9 +286,31 @@ While it runs, `serve.py` backs up `ustore.db` once a day into `backups/`
 copy is safe to take while staff are entering data. By hand:
 `python backend/backup.py` takes one now, `--list` shows them, and
 `--restore backups/<file>` restores one after first saving the current
-database as a `before-restore` backup. These copies live on this machine only:
-copy `backups/` elsewhere now and then, or keep committing the vault
-(`python scripts/vault.py lock`), which a pipeline run also updates.
+database as a `before-restore` backup, and `--status` says when a copy was last
+put off this computer.
+
+**Off this computer (Google Drive).** If Google Drive for desktop is installed
+on the server's computer, every backup is also copied into
+`My Drive/USTore Backups/YYYY-MM-DD/`, one folder per day, and the Drive app
+uploads it. The last 30 day folders are kept, and anything else in them is
+never deleted. The `My Drive` folder is found on drive letters G to Z (then D, E
+and F). Set `USTORE_BACKUP_DRIVE_DIR` to use another folder (an external drive
+works too) or to `off`, and `USTORE_BACKUP_DRIVE_URL` to open a shared Drive
+folder instead of My Drive.
+
+In the Tally Interface, the **Back up the database** card on the Update
+Analytics tab has a **Back up now** button. Staff need the admin's password
+for it, because the file holds everything, including the password hashes. The
+button takes a checked copy, puts it in today's Drive folder, downloads it to
+the browser, and opens Google Drive in a new tab. Without the Drive app, the
+card tells staff to make today's folder in `USTore Backups`, drag the
+downloaded file into it, and click **Done**. While no copy has been off this
+computer for 25 hours, every tab shows a reminder banner and the Update
+Analytics tab shows a bell. The download link works once, for five minutes,
+for whoever made it. Downloads and confirmations are recorded in
+`backups/backup-status.json`. Committing the vault
+(`python scripts/vault.py lock`), which a pipeline run also updates, is still a
+second copy.
 
 ### Running the pipeline from the frontend
 

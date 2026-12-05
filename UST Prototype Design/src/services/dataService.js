@@ -779,6 +779,27 @@ export const getPipelineStatus = () => get('/pipeline/status');
  *  { stale, never_run, running, last_run:{finished_at,...}, pending:{tally_entries,events,closures}, total_pending }. */
 export const getPipelineStaleness = () => get('/pipeline/staleness');
 
+// ----------------------------------------------------------------- backup
+
+/** Where the latest database copies are, and whether a backup is due
+ *  (backend/backup.py status). Shape: { due, last_offsite, last_download,
+ *  last_confirmed_upload, remind_after_hours, local:{count, keep, last},
+ *  drive:{available, folder, last, last_day, keep_days, url} }. */
+export const getBackupStatus = () => get('/backup/status');
+
+/** Makes a checked copy of the database now and, when Google Drive for
+ *  desktop is on the server's computer, puts it in today's Drive folder.
+ *  Needs the admin (the confirmation dialog asks anyone else). Shape:
+ *  { ok, token, file, today, drive:{available, folder, day, error}, status }. */
+export const backUpNow = () => post('/backup/now');
+
+/** The one-time download link for the copy backUpNow made. */
+export const backupDownloadUrl = token => `${API_BASE}/backup/file${qs({ token })}`;
+
+/** Staff confirm the downloaded copy is in Google Drive (no Drive app on the
+ *  server's computer to put it there). Clears the reminder. */
+export const confirmBackupUploaded = () => post('/backup/confirm');
+
 /* ------------------------------------------------------------- edit log */
 
 /** The edit log (backend/edit_log.py), newest first: every change to or

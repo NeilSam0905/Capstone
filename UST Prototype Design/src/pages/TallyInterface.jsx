@@ -11,6 +11,7 @@ import {
   getRestocks, addRestock, markRestockDelivered, deleteRestock,
   getUpcomingOrders, addUpcomingOrder, deleteUpcomingOrder,
   editClosure, editEvent, deleteEvent, editEntry, deleteEntry,
+  getBackupStatus, backUpNow, backupDownloadUrl, confirmBackupUploaded,
 } from '../services/dataService';
 import useData from '../hooks/useData';
 import { Loading } from '../components/Pending';
@@ -33,18 +34,28 @@ const TYPE_TONE = { SALE: 'ok', DAMAGED: 'crit', PROMO: 'info', TRANSFER: 'hvl' 
  *  which predict everyday walk-in sales (scripts/order_types.py). Folded into
  *  this one list, as "TYPE:order", so the form keeps its layout. */
 const ENTRY_KINDS = [
-  { value: 'SALE',           label: 'Sale (Walk In)',
+  { value: 'SALE',           label: 'Sale (Walk-In)',
     hint: 'Units sold to a customer at the counter.' },
   { value: 'SALE:bulk',      label: 'Sale (Bulk/Organization)',
     hint: 'One large order (an organisation, an office).' },
   { value: 'SALE:pre_order', label: 'Sale (Pre-Order)',
     hint: 'Collected against an order placed earlier.' },
-  { value: 'DAMAGED',  label: 'DAMAGED',  hint: 'Units removed as damaged or unsellable.' },
-  { value: 'PROMO',    label: 'PROMO',    hint: 'Units released for a promotion or giveaway.' },
-  { value: 'TRANSFER', label: 'TRANSFER', hint: 'Units moved to another storage location.' },
+  { value: 'DAMAGED',  label: 'Damaged',  hint: 'Units removed as damaged or unsellable.' },
+  { value: 'PROMO',    label: 'Promo',    hint: 'Units released for a promotion or giveaway.' },
+  { value: 'TRANSFER', label: 'Transfer', hint: 'Units moved to another storage location.' },
 ];
 const KIND_HINT = Object.fromEntries(ENTRY_KINDS.map(k => [k.value, k.hint]));
 const ORDER_LABEL = { bulk: 'BULK', pre_order: 'PRE-ORDER' };
+
+/** An entry's type as one label: a sale says which kind (no order type
+ *  means walk-in, scripts/order_types.py), the rest in plain case. */
+const TYPE_LABEL = { DAMAGED: 'Damaged', PROMO: 'Promo', TRANSFER: 'Transfer' };
+const SALE_LABEL = { bulk: 'Sale (Bulk)', pre_order: 'Sale (Pre-Order)' };
+function typeLabel(type, orderType) {
+  const t = String(type ?? '').toUpperCase();
+  if (t === 'SALE') return SALE_LABEL[orderType] ?? 'Sale (Walk-In)';
+  return TYPE_LABEL[t] ?? type;
+}
 
 const today = () => localIsoDate();   // local, not UTC (QA-027)
 
@@ -224,6 +235,9 @@ export default function TallyInterface({ setView, user, signOut }) {
   // what clears it. Both already call bump().
   const { data: staleness } = useData(getPipelineStaleness, [reloadKey]);
   const { data: review } = useData(getNamesToReview, [reloadKey], null);
+  // Whether the database is due a copy off this computer (backend/backup.py):
+  // the reminder banner, the Update Analytics bell and the Back up card.
+  const { data: backupStatus } = useData(getBackupStatus, [reloadKey]);
   const [tab, setTab] = useState(savedTab);
   // The sections share one scrolling area, so without this a tab opens at
   // however far down the last one was.
@@ -254,14 +268,19 @@ export default function TallyInterface({ setView, user, signOut }) {
       </header>
 
       <div className="tally-body" ref={bodyRef}>
-        {connectionError && <ErrorBanner error={connectionError} />}
-        <CalendarEndBanner meta={meta} goTo={goTo} />
-        <StalenessBanner staleness={staleness} goTo={goTo} />
-        {/* On the Inventory tab the card itself is right there. */}
-        {tab !== 'stock' && <NamesBanner review={review} goTo={goTo} />}
+        {/* Grouped so they stack close together; hidden by CSS when none shows. */}
+        <div className="tally-banners">
+          {connectionError && <ErrorBanner error={connectionError} />}
+          <CalendarEndBanner meta={meta} goTo={goTo} />
+          <StalenessBanner staleness={staleness} goTo={goTo} />
+          {/* On the Inventory tab the card itself is right there. */}
+          {tab !== 'stock' && <NamesBanner review={review} goTo={goTo} />}
+          {/* Likewise the Back up card on Update Analytics. */}
+          {tab !== 'update' && <BackupBanner status={backupStatus} goTo={goTo} />}
+        </div>
 
         <TallyTabs active={tab} onChange={goTo} staleness={staleness}
-                   namesWaiting={review?.names?.length ?? 0} />
+                   namesWaiting={review?.names?.length ?? 0} backupDue={Boolean(backupStatus?.due)} />
 
         {/* Every section stays mounted and is only hidden, so switching tab
             never loses a half-filled form. */}
@@ -281,6 +300,7 @@ export default function TallyInterface({ setView, user, signOut }) {
         </section>
         <section className="tally-section tone-hvl" hidden={tab !== 'update'} aria-label="Update Analytics">
           <FullPipelineRun onChanged={bump} attention={needsUpdate(staleness)} />
+          <BackupCard status={backupStatus} onChanged={bump} />
         </section>
       </div>
     </div>
@@ -316,15 +336,20 @@ function needsUpdate(staleness) {
   return Boolean(staleness?.stale && !staleness.running);
 }
 
-function TallyTabs({ active, onChange, staleness, namesWaiting = 0 }) {
+function TallyTabs({ active, onChange, staleness, namesWaiting = 0, backupDue = false }) {
   // Update Analytics carries a bell while the dashboard needs an update, with
-  // the number of records waiting when that is the reason. Stock carries one
-  // with the number of item names waiting under Names to review.
+  // the number of records waiting when that is the reason, and while the
+  // database is due a backup. Stock carries one with the number of item names
+  // waiting under Names to review.
   const waiting = needsUpdate(staleness)
     ? (staleness.interrupted ? null : staleness.total_pending || null) : undefined;
-  const bellTitle = staleness?.interrupted
+  const updateTitle = staleness?.interrupted
     ? 'The last update did not finish - open this tab and click Run Analytics'
     : 'Records waiting for the next update - open this tab and click Run Analytics';
+  const bellTitle = [
+    waiting !== undefined && updateTitle,
+    backupDue && 'The database is due a backup - open this tab and click Back up now',
+  ].filter(Boolean).join('. ');
   const namesTitle = `${namesWaiting} item name${namesWaiting === 1 ? '' : 's'} to settle under Names to review`;
   return (
     <nav className="tally-tabs" role="tablist" aria-label="Tally sections">
@@ -336,7 +361,7 @@ function TallyTabs({ active, onChange, staleness, namesWaiting = 0 }) {
           <span className="tally-tab__text">
             <span className="tally-tab__label">
               {s.label}
-              {s.id === 'update' && waiting !== undefined && (
+              {s.id === 'update' && (waiting !== undefined || backupDue) && (
                 <span className="tally-tab__badge tally-tab__badge--bell" title={bellTitle}
                       aria-label={bellTitle}>
                   <Icon name="bell" size={12} />
@@ -359,12 +384,16 @@ function TallyTabs({ active, onChange, staleness, namesWaiting = 0 }) {
   );
 }
 
-/** A card's title with its icon in a badge tinted the section's colour. */
-function CardTitle({ icon, children }) {
+/** A card's title with its icon in a badge tinted the section's colour, and
+ *  an optional line under it saying what the card is for (or its counts). */
+function CardTitle({ icon, sub, children }) {
   return (
     <span className="card-title">
       <span className="card-title__icon"><Icon name={icon} size={20} /></span>
-      <span className="section-h">{children}</span>
+      <span className="card-title__text">
+        <span className="card-title__h">{children}</span>
+        {sub && <span className="card-title__sub">{sub}</span>}
+      </span>
     </span>
   );
 }
@@ -484,14 +513,13 @@ function NamesToReview({ data, products, onChanged }) {
   return (
     <details className="card card__pad card--names-review tone-warn collapse collapse--card">
       <summary>
-        <CardTitle icon="search">
+        <CardTitle icon="search"
+                   sub={names.length > 0
+                     ? 'Names from the tally sheets or imports that are not in the item list yet.'
+                     : `${num(awaiting.length)} settled, waiting for the next update`}>
           Names to review
           {names.length > 0 && <span className="tag tag--warn">{num(names.length)}</span>}
         </CardTitle>
-        {/* The count is already the tag beside the title. */}
-        {names.length === 0 && (
-          <span className="hint">{num(awaiting.length)} settled, waiting for the next update</span>
-        )}
       </summary>
 
       {names.length > 0 && (
@@ -716,7 +744,9 @@ function SalesTally({ products, onSaved, recent, recentLoading }) {
   return (
     <div className="card card__pad card--sales-tally">
       <div className="card-h">
-        <CardTitle icon="trend">Sales Tally</CardTitle>
+        <CardTitle icon="trend" sub="Record each sale, damaged unit, promo or transfer, one item at a time.">
+          Sales Tally
+        </CardTitle>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => setEditing(true)}
                   title="Change or remove an entry already recorded">
@@ -748,12 +778,10 @@ function SalesTally({ products, onSaved, recent, recentLoading }) {
           <CategoryPicker categories={categories} value={category} onChange={setCategoryAndPrune} />
         </Field>
 
-        <div className="col-2">
-          <Field label="Item" error={errors.product_id}>
-            <ItemPicker items={visible} value={form.product_id} invalid={!!errors.product_id}
-                        onChange={v => set('product_id', v)} />
-          </Field>
-        </div>
+        <Field label="Item" error={errors.product_id}>
+          <ItemPicker items={visible} value={form.product_id} invalid={!!errors.product_id}
+                      onChange={v => set('product_id', v)} />
+        </Field>
 
         <Field label="Quantity" error={errors.quantity_sold}>
           <input type="number" min="1" step="1" value={form.quantity_sold} placeholder="Enter Quantity"
@@ -776,14 +804,14 @@ function SalesTally({ products, onSaved, recent, recentLoading }) {
         )}
       </div>
 
-      <div className="btn-row" style={{ marginTop: 18 }}>
-        <button className="btn btn--ink" onClick={submit}>Record Entry</button>
+      <div className="btn-row form-actions">
+        <button className="btn btn--ink" onClick={submit}><Icon name="check" size={15} /> Record Entry</button>
         {saved ? (
           <span className="ok-text" style={{ fontSize: 12.5 }}>
             <Icon name="check" size={14} />
             Recorded {saved.quantity_sold} × {saved.item_name}
-            {saved.entry_price_php != null ? ` at ${pesoExact(saved.entry_price_php)}` : ''} ({saved.transaction_type}
-            {ORDER_LABEL[saved.order_type] ? ` · ${ORDER_LABEL[saved.order_type]}` : ''})
+            {saved.entry_price_php != null ? ` at ${pesoExact(saved.entry_price_php)}` : ''}
+            {' '}({typeLabel(saved.transaction_type, saved.order_type)})
             {saved.warning && (
               <span className="warn-text" role="status" style={{ display: 'block', color: 'var(--warn)', marginTop: 4 }}>
                 {saved.warning}
@@ -863,11 +891,11 @@ function UpcomingOrders({ products, reloadKey }) {
   return (
     <details className="card card__pad card--upcoming collapse collapse--card">
       <summary>
-        <CardTitle icon="calPlus">Upcoming Bulk Orders</CardTitle>
-        <span className="hint">
-          {upcoming.length === 0 ? 'None Recorded'
-            : `${num(upcoming.length)} coming · ${num(upcoming.reduce((s, o) => s + o.quantity, 0))} units`}
-        </span>
+        <CardTitle icon="calPlus"
+                   sub={upcoming.length === 0 ? 'None recorded. Add an order the store already knows is coming.'
+                     : `${num(upcoming.length)} coming · ${num(upcoming.reduce((s, o) => s + o.quantity, 0))} units`}>
+          Upcoming Bulk Orders
+        </CardTitle>
       </summary>
 
       <div className="form-grid" style={{ marginTop: 12 }}>
@@ -899,8 +927,8 @@ function UpcomingOrders({ products, reloadKey }) {
         </Field>
       </div>
 
-      <div className="btn-row" style={{ marginTop: 14 }}>
-        <button className="btn btn--ink" onClick={save}>Add Order</button>
+      <div className="btn-row form-actions">
+        <button className="btn btn--ink" onClick={save}><Icon name="calPlus" size={15} /> Add Order</button>
         {saved && <span className="ok-text" style={{ fontSize: 12.5 }}><Icon name="check" size={14} />{saved}</span>}
       </div>
 
@@ -1009,7 +1037,12 @@ function MonthlyInventoryCount({ products, onSaved }) {
   return (
     <div className="card card__pad card--inventory-count">
       <div className="card-h">
-        <CardTitle icon="db">Monthly Inventory Count</CardTitle>
+        <CardTitle icon="db"
+                   sub={(data?.latest_month || data?.workbook_month)
+                     ? `Latest inventory data: ${longMonth(data.latest_month || data.workbook_month)}`
+                     : 'Units on hand, counted once a month.'}>
+          Monthly Inventory Count
+        </CardTitle>
         {/* The three actions sit together on one row; their hints live on
             the line below, where a long import hint cannot push the Import
             button onto a row of its own. */}
@@ -1034,11 +1067,6 @@ function MonthlyInventoryCount({ products, onSaved }) {
           />
         </span>
       </div>
-      {(data?.latest_month || data?.workbook_month) && (
-        <div className="hint" style={{ marginTop: -4, marginBottom: 12 }}>
-          Latest Inventory Data: {longMonth(data.latest_month || data.workbook_month)}
-        </div>
-      )}
 
       <AddItemModal
         open={addOpen}
@@ -1059,23 +1087,21 @@ function MonthlyInventoryCount({ products, onSaved }) {
                  onChange={e => { setMonth(e.target.value); setSaved(null); }} />
         </Field>
 
-        <Field label="Units on Hand" error={errors.quantity}>
-          <input type="number" min="0" step="1" value={form.quantity} placeholder="Enter Units Counted"
-                 className={errors.quantity ? 'is-err' : ''}
-                 onChange={e => set('quantity', e.target.value)} />
-        </Field>
-
         <Field label="Category" hint={category === ALL_CATEGORIES ? undefined
                  : `${visible.length} item${visible.length === 1 ? '' : 's'} in this category`}>
           <CategoryPicker categories={categories} value={category} onChange={setCategoryAndPrune} />
         </Field>
 
-        <div className="col-2">
-          <Field label="Item" error={errors.product_id}>
-            <ItemPicker items={visible} value={form.product_id} invalid={!!errors.product_id}
-                        onChange={v => set('product_id', v)} />
-          </Field>
-        </div>
+        <Field label="Item" error={errors.product_id}>
+          <ItemPicker items={visible} value={form.product_id} invalid={!!errors.product_id}
+                      onChange={v => set('product_id', v)} />
+        </Field>
+
+        <Field label="Units on Hand" error={errors.quantity}>
+          <input type="number" min="0" step="1" value={form.quantity} placeholder="Enter Units Counted"
+                 className={errors.quantity ? 'is-err' : ''}
+                 onChange={e => set('quantity', e.target.value)} />
+        </Field>
 
         <div className="col-2">
           <Field label="Note (optional)">
@@ -1085,8 +1111,8 @@ function MonthlyInventoryCount({ products, onSaved }) {
         </div>
       </div>
 
-      <div className="btn-row" style={{ marginTop: 18 }}>
-        <button className="btn btn--ink" onClick={submit}>Save Count</button>
+      <div className="btn-row form-actions">
+        <button className="btn btn--ink" onClick={submit}><Icon name="check" size={15} /> Save Count</button>
         {saved && (
           <span className="ok-text" style={{ fontSize: 12.5 }}>
             <Icon name="check" size={14} />
@@ -1766,13 +1792,12 @@ function RestockDeliveries({ products, reloadKey }) {
   return (
     <div className="card card__pad card--restocks">
       <div className="card-h">
-        <CardTitle icon="box">Restock Deliveries</CardTitle>
-      </div>
-      <div className="hint" style={{ marginTop: -4, marginBottom: 12 }}>
-        Record when each restock was ordered and when it arrived.
+        <CardTitle icon="box" sub="Record when each restock was ordered and when it arrived.">
+          Restock Deliveries
+        </CardTitle>
       </div>
 
-      <div className="form-grid">
+      <div className="form-grid form-grid--3">
         <Field label="Supplier" error={errors.supplier_name}>
           <ComboBox value={form.supplier_name} onChange={v => set('supplier_name', v)}
                     options={suppliers} placeholder="Choose a supplier" newLabel="new supplier" />
@@ -1795,14 +1820,14 @@ function RestockDeliveries({ products, reloadKey }) {
         </div>
       </div>
 
-      <div className="btn-row" style={{ marginTop: 14 }}>
-        <button className="btn btn--ink" onClick={save}>Record Restock</button>
+      <div className="btn-row form-actions">
+        <button className="btn btn--ink" onClick={save}><Icon name="box" size={15} /> Record Restock</button>
         {message && <span className="ok-text" style={{ fontSize: 12.5 }}><Icon name="check" size={14} />{message}</span>}
       </div>
 
       {open.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <div className="section-h" style={{ marginBottom: 6 }}>On the way ({num(open.length)})</div>
+          <div className="list-h">On the way <span className="list-h__n">{num(open.length)}</span></div>
           <ul className="date-list" style={{ maxHeight: 220 }}>
             {open.map(r => (
               <li key={r.restock_id} className="restock-open">
@@ -1909,8 +1934,8 @@ function ClosureAndEventCards({ onSaved, reloadKey }) {
     <>
       <div className="grid-2">
         <div className="card card__pad card--store-closure tone-crit">
-          <div className="card-h" style={{ marginBottom: 4 }}>
-            <CardTitle icon="calOff">Store Closure / Suspension</CardTitle>
+          <div className="card-h">
+            <CardTitle icon="calOff" sub="Days the store did not open.">Store Closure / Suspension</CardTitle>
             {editButton}
           </div>
 
@@ -1930,9 +1955,11 @@ function ClosureAndEventCards({ onSaved, reloadKey }) {
             </Field>
           </div>
 
-          <div className="btn-row" style={{ marginTop: 14 }}>
-            <button className="btn btn--crit btn--sm" onClick={() => toggleClosed(true)}>Mark closed</button>
-            <button className="btn btn--ghost btn--sm" onClick={() => toggleClosed(false)}>Mark open</button>
+          <div className="btn-row form-actions">
+            <button className="btn btn--crit-solid" onClick={() => toggleClosed(true)}>
+              <Icon name="calOff" size={15} /> Mark closed
+            </button>
+            <button className="btn btn--ghost" onClick={() => toggleClosed(false)}>Mark open</button>
           </div>
 
           {/* A scrolling list rather than one comma-joined line: as running
@@ -1950,12 +1977,12 @@ function ClosureAndEventCards({ onSaved, reloadKey }) {
               them Sundays, which no academic calendar has an opinion about -
               so showing only the calendar under-reported closures by more
               than half. */}
-          <div style={{ marginTop: 14 }}>
-            <div className="hint" style={{ marginBottom: 6 }}>
-              {closed.length === 0
-                ? 'No dates are flagged closed.'
-                : <>Flagged closed <span className="muted">({closed.length})</span> · newest first</>}
+          <div className="card-list">
+            <div className="list-h">
+              Flagged closed {closed.length > 0 && <span className="list-h__n">{num(closed.length)}</span>}
+              {closed.length > 0 && <span className="list-h__note">newest first</span>}
             </div>
+            {closed.length === 0 && <div className="empty empty--box empty--sm">No dates are flagged closed.</div>}
             {closed.length > 0 && (
               <ul className="date-list date-list--closures">
                 {closed.map(c => (
@@ -1978,8 +2005,8 @@ function ClosureAndEventCards({ onSaved, reloadKey }) {
         </div>
 
         <div className="card card__pad card--flag-event">
-          <div className="card-h" style={{ marginBottom: 4 }}>
-            <CardTitle icon="calPlus">Flag an Event</CardTitle>
+          <div className="card-h">
+            <CardTitle icon="calPlus" sub="Busy days, such as fairs and festivities.">Flag an Event</CardTitle>
             {editButton}
           </div>
 
@@ -1999,16 +2026,26 @@ function ClosureAndEventCards({ onSaved, reloadKey }) {
             </Field>
           </div>
 
-          <div className="btn-row" style={{ marginTop: 14 }}>
-            <button className="btn btn--ink btn--sm" onClick={submitEvent}>Flag event</button>
+          <div className="btn-row form-actions">
+            <button className="btn btn--ink" onClick={submitEvent}><Icon name="calPlus" size={15} /> Flag event</button>
           </div>
 
-          <div className="hint" style={{ marginTop: 14 }}>
-            {events.length === 0 ? 'No events flagged yet.' : events.slice(0, 3).map(e => (
-              <div key={e.local_id ?? e.event_id}>
-                <b style={{ color: 'var(--text-2)' }}>{usDate(e.calendar_date)}</b> — {e.event_name}
-              </div>
-            ))}
+          <div className="card-list">
+            <div className="list-h">
+              Recently flagged {events.length > 0 && <span className="list-h__n">{num(events.length)}</span>}
+            </div>
+            {events.length === 0 ? (
+              <div className="empty empty--box empty--sm">No events flagged yet.</div>
+            ) : (
+              <ul className="date-list date-list--closures date-list--events">
+                {events.slice(0, 6).map(e => (
+                  <li key={e.local_id ?? e.event_id}>
+                    <span className="closure__date">{usDate(e.calendar_date)}</span>
+                    <span className="closure__reason">{e.event_name}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </div>
@@ -2512,9 +2549,8 @@ function entryKey(e) {
 }
 
 const TYPE_CELL = (v, row) => (
-  <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
-    <span className={`tag tag--${TYPE_TONE[v] || 'info'}`}>{v}</span>
-    {ORDER_LABEL[row?.order_type] && <span className="tag tag--gold">{ORDER_LABEL[row.order_type]}</span>}
+  <span className={`tag tag--type tag--${TYPE_TONE[String(v ?? '').toUpperCase()] || 'info'}`}>
+    {typeLabel(v, row?.order_type)}
   </span>
 );
 
@@ -2527,8 +2563,8 @@ const RECENT_COLUMNS = [
   { key: 'quantity_sold', label: 'Qty', num: true, strong: true, width: '8%' },
   { key: 'entry_price_php', label: 'Price', num: true, width: '9%',
     render: v => (v != null ? pesoExact(v) : <span className="muted" title="The item's listed price">Listed</span>) },
-  { key: 'supplier_name', label: 'Supplier', truncate: true, width: '19%' },
-  { key: 'transaction_type', label: 'Type', width: '13%', render: TYPE_CELL },
+  { key: 'supplier_name', label: 'Supplier', truncate: true, width: '16%' },
+  { key: 'transaction_type', label: 'Type', width: '16%', render: TYPE_CELL },
   {
     key: 'is_local', label: 'Origin', width: '11%',
     render: v => v ? <span className="badge-local">this session</span> : <span className="muted">tallied</span>,
@@ -2551,20 +2587,23 @@ function EntriesByDate({ reloadKey }) {
   return (
     <div className="card card__pad card--entries-by-date">
       <div className="card-h">
-        <CardTitle icon="cal">Entries by Date</CardTitle>
+        <CardTitle icon="cal"
+                   sub={!loading && entries.length > 0
+                     ? `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} · ${num(total)} units on ${usDate(date)}`
+                     : 'Everything tallied on the day you pick.'}>
+          Entries by Date
+        </CardTitle>
         <div className="field" style={{ flexDirection: 'row', alignItems: 'center' }}>
           <input type="date" value={date} onChange={e => setDate(e.target.value)} />
         </div>
       </div>
       {loading ? <Loading /> : entries.length === 0 ? (
-        <div className="empty">No entries recorded on {usDate(date)}.</div>
+        <div className="empty empty--box">
+          <Icon name="cal" size={20} />
+          <span>No entries recorded on {usDate(date)}.</span>
+        </div>
       ) : (
-        <>
-          <div className="hint" style={{ marginBottom: 8 }}>
-            {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · {num(total)} units
-          </div>
-          <DataTable columns={columns} data={rows} pageSize={10} minWidth={480} />
-        </>
+        <DataTable columns={columns} data={rows} pageSize={10} minWidth={480} />
       )}
     </div>
   );
@@ -2753,6 +2792,206 @@ function StalenessBanner({ staleness, goTo }) {
         )}
       </div>
     </Banner>
+  );
+}
+
+/* ---------------------------------------------------------------- backup */
+
+const BACKUP_DISMISS_KEY = 'tally.backupBannerClosed';
+
+/** "When did this database last get a copy off this computer?" */
+function lastBackupText(status) {
+  return status?.last_offsite
+    ? <>The last copy in Google Drive is from <span className="tnum">{usDateTime(status.last_offsite)}</span>.</>
+    : <>No copy of the database is in Google Drive yet.</>;
+}
+
+/** The reminder: shown on every other tab while a backup is due
+ *  (backend/backup.py status). Closing it holds for the rest of the day. */
+function BackupBanner({ status, goTo }) {
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(BACKUP_DISMISS_KEY); } catch { return null; }
+  });
+  if (!status?.due) return null;
+  const key = `${localIsoDate()}|${status.last_offsite ?? ''}`;
+  if (dismissed === key) return null;
+  function close() {
+    setDismissed(key);
+    try { localStorage.setItem(BACKUP_DISMISS_KEY, key); } catch { /* hidden until reload */ }
+  }
+  return (
+    <Banner tone="warn" icon="db" onClose={close}
+            title={<>The database is due a backup, please back it up on
+              the <TabLink to="update" goTo={goTo}>Update Analytics tab</TabLink>.</>}>
+      {lastBackupText(status)} Every sale, count and closure is kept in one file on this computer, so if
+      this computer breaks or is lost, everything since the last copy goes with it.
+    </Banner>
+  );
+}
+
+/** Starts the browser's own download of `url`, saved as `name`. */
+function startDownload(url, name) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** "Back up the database": a checked copy of ustore.db, downloaded here and,
+ *  when Google Drive for desktop is on the server's computer, saved in
+ *  today's folder in Google Drive (My Drive / USTore Backups / YYYY-MM-DD),
+ *  which the Drive app uploads. Without the Drive app, the card says where to
+ *  put the download and asks staff to confirm it is there - the confirmation
+ *  is what clears the reminder, since a download alone is still on this
+ *  computer. Google Drive opens in a new tab either way. */
+function BackupCard({ status, onChanged }) {
+  const [working, setWorking] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [result, setResult] = useState(null);       // backUpNow's answer
+  const [driveBlocked, setDriveBlocked] = useState(false);
+  const [error, setError] = useState(null);
+
+  const drive = status?.drive;
+  const driveUrl = drive?.url || 'https://drive.google.com/drive/my-drive';
+  const synced = result ? result.drive?.available && !result.drive?.error : drive?.available;
+
+  async function backUp() {
+    setError(null);
+    setWorking(true);
+    try {
+      const res = await backUpNow();
+      if (res.cancelled) { setError('Not backed up: the admin did not confirm the download.'); return; }
+      if (!res.ok) { setError(res.error || 'The backup could not be made.'); return; }
+      setResult(res);
+      startDownload(backupDownloadUrl(res.token), res.file);
+      // Opened after the copy is made, so it shows the new file. A browser may
+      // block a tab that does not open straight from the click; the button
+      // below opens it then.
+      const tab = window.open(driveUrl, '_blank');
+      if (tab) tab.opener = null;
+      setDriveBlocked(!tab);
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function confirm() {
+    setError(null);
+    setConfirming(true);
+    try {
+      const res = await confirmBackupUploaded();
+      if (!res.ok) { setError(res.error || 'Could not save that.'); return; }
+      setResult(r => ({ ...r, confirmed: true }));
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.');
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  const today = result?.today ?? localIsoDate();
+  const openDrive = (
+    <a className={`btn ${driveBlocked ? 'btn--gold' : 'btn--ghost'} btn--sm`} href={driveUrl}
+       target="_blank" rel="noopener noreferrer">
+      Open Google Drive <Icon name="arrow" size={13} />
+    </a>
+  );
+
+  // Waiting for "Done" counts as due: the copy is still only on this computer.
+  const due = result ? !synced && !result.confirmed : Boolean(status?.due);
+  const lastOffsite = result?.status?.last_offsite ?? status?.last_offsite;
+
+  return (
+    <div className="card card__pad card--backup">
+      <div className="run-hero">
+        <span className={`run-hero__icon ${due ? 'tone-warn' : 'tone-ok'}`}><Icon name="db" size={26} /></span>
+        <div className="run-hero__text">
+          <div className="run-hero__title">
+            Back up the{' '}
+            <span className="nowrap">database<InfoTip label="Why back up" width={400}>
+              <p>
+                Every sale, count, closure and setting is kept in <b>one file</b> on this computer. If the
+                computer breaks, is lost, or the file is damaged, everything since the last copy is gone.
+              </p>
+            </InfoTip></span>
+          </div>
+          <div className="hint">
+            {drive?.available
+              ? <>Each backup is saved in Google Drive, in <b>USTore Backups</b>. The server also does this by itself once a day.</>
+              : <>Downloads a copy of the database for you to put in Google Drive, in <b>USTore Backups</b>.</>}
+          </div>
+        </div>
+        {status && (
+          <span className={`tag ${due ? 'tag--warn' : 'tag--ok'}`}>
+            <Icon name={due ? 'alert' : 'check'} size={12} /> {due ? 'Backup due' : 'Up to date'}
+          </span>
+        )}
+      </div>
+
+      <dl className="backup-facts">
+        <div>
+          <dt>Last copy in Google Drive</dt>
+          <dd className="tnum">{lastOffsite ? usDateTime(lastOffsite) : 'None yet'}</dd>
+        </div>
+        <div>
+          <dt>Saved to</dt>
+          <dd>Google Drive › USTore Backups</dd>
+        </div>
+        <div>
+          <dt>Upload</dt>
+          <dd>{drive?.available ? 'Automatic (Drive app)' : 'By hand'}</dd>
+        </div>
+      </dl>
+
+      <div className="btn-row">
+        <button className="btn btn--ink" onClick={backUp} disabled={working || confirming}>
+          <Icon name="download" size={15} /> {working ? 'Backing up…' : 'Back up now'}
+        </button>
+        {!(result && !synced && !result.confirmed) && openDrive}
+      </div>
+      {error && <div className="field__err" style={{ marginTop: 10 }}>{error}</div>}
+
+      {result && synced && (
+        <div className="notice notice--ok backup-result">
+          <b><Icon name="check" size={14} /> Backed up.</b> Saved in Google Drive
+          under <b>USTore Backups › {result.drive.day}</b>; the Drive app uploads it by itself. A copy was
+          also downloaded to this computer.
+        </div>
+      )}
+
+      {result && !synced && !result.confirmed && (
+        <div className="backup-steps">
+          <div className="backup-steps__title">One more step: put the copy in Google Drive</div>
+          {result.drive?.error && <div className="field__err">{result.drive.error}</div>}
+          <ol>
+            <li><span className="tnum">{result.file}</span> was downloaded to this computer (usually the
+              Downloads folder).</li>
+            <li>In Google Drive{driveBlocked ? '' : ', opened in a new tab'}, open the <b>USTore Backups</b> folder
+              (make it the first time).</li>
+            <li>In it, make a folder named <b className="tnum">{today}</b> and drag the file into it.</li>
+            <li>When the upload finishes, click <b>Done</b>.</li>
+          </ol>
+          <div className="btn-row">
+            {openDrive}
+            <button className="btn btn--ink btn--sm" onClick={confirm} disabled={confirming}>
+              <Icon name="check" size={14} /> {confirming ? 'Saving…' : 'Done'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {result?.confirmed && (
+        <div className="notice notice--ok backup-result">
+          <b><Icon name="check" size={14} /> Backed up.</b> The reminder is off until tomorrow.
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2989,6 +3228,9 @@ function FullPipelineRun({ onChanged, attention = false }) {
               </p>
             </InfoTip></span>
           </div>
+          <div className="run-hero__sub">
+            Run it after recording sales, counts or dates, so the dashboard includes them.
+          </div>
         </div>
         <AddWorkbookButton onResult={setWorkbookResult} />
       </div>
@@ -3006,6 +3248,7 @@ function FullPipelineRun({ onChanged, attention = false }) {
             Updates sales, the fast / slow / non-moving groups and the reorder points. Keeps the current
             item forecasts.
           </span>
+          <span className="run-choice__go">Start <Icon name="arrow" size={13} /></span>
         </button>
         <button type="button" className="run-choice" onClick={() => start(true)} disabled={running || starting}>
           <span className="run-choice__title"><Icon name="trend" size={16} /> Run Forecast</span>
@@ -3013,6 +3256,7 @@ function FullPipelineRun({ onChanged, attention = false }) {
             Everything in Run Analytics, plus a fresh forecast of each fast-selling item for the next 30
             days, made with every model so they can be compared on the Demand Forecast page.
           </span>
+          <span className="run-choice__go">Start <Icon name="arrow" size={13} /></span>
         </button>
       </div>
 

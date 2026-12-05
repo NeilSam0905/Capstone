@@ -84,7 +84,7 @@ pre-orders the store knows are coming, which steps 4 and 4c add on their expecte
 median replaces its estimated lead time (`step5a_set_lead_times.py`).
 
 **Daily use:** `python serve.py` serves this API and the built dashboard together with waitress and
-backs up `ustore.db` daily (`backup.py`); see the root README, "Daily use at the store".
+backs up `ustore.db` daily (`backup.py`), also into a dated folder in Google Drive when Google Drive for desktop is installed (`/api/backup/status`, `/now`, `/file`, `/confirm` drive the Back up now card); see the root README, "Daily use at the store".
 
 `/api/reorder` now returns real (provisional) ROP / Safety Stock / EOQ from `Result_Prescriptive`,
 grouped per SKU with both ordering-cost scenarios (`low_admin_cost`, `high_goods_value`) nested —
