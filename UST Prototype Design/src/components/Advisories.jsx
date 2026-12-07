@@ -3,6 +3,7 @@ import { getAdvisories, getProductMovement } from '../services/dataService';
 import useData from '../hooks/useData';
 import { Loading } from './Pending';
 import Modal from './Modal';
+import InfoTip from './InfoTip';
 import Icon from './Icon';
 import { DailyWindowBars, MonthBars } from './charts';
 import { num, usDate, shortMonth, longMonth, FSN_TONE, FSN_LABEL } from '../lib/format';
@@ -23,7 +24,9 @@ import { jumpKey, readJumpPref, writeJumpPref } from '../lib/advisoriesJump';
    them in one map is what stops "high" meaning warn in one place and crit in
    another. */
 const SEVERITY = {
-  high:   { cls: 'is-high',   tag: 'warn', label: 'Act now' },
+  // Solid and dark, so it reads as more urgent than Plan for's light chip
+  // at a glance; the two used to be near-identical tints of amber.
+  high:   { cls: 'is-high',   tag: 'urgent', label: 'Act now' },
   medium: { cls: 'is-medium', tag: 'gold', label: 'Plan for' },
   low:    { cls: 'is-low',    tag: 'info', label: 'For info' },
 };
@@ -51,6 +54,24 @@ const TYPE_LABEL = {
   discontinuation: 'FSN rule',
   non_moving: 'FSN rule',
 };
+
+/** The (i) beside the Overview's "Upcoming Event Advisories": what the two
+ *  chips on the cards mean. Short on purpose - one line each. */
+export function AdvisoriesInfo() {
+  return (
+    <InfoTip label="About the advisories" width={320}>
+      <div className="infotip__h">Upcoming Event Advisories</div>
+      {/* The chips are the markers, so no bullet dots. */}
+      <ul className="infotip__bullets" style={{ listStyle: 'none', paddingLeft: 0 }}>
+        <li><span className={`tag tag--${SEVERITY.high.tag}`}>{SEVERITY.high.label}</span>{' '}
+          A busy time is close or top items may run short. Check stock and reorder now.</li>
+        <li><span className={`tag tag--${SEVERITY.medium.tag}`}>{SEVERITY.medium.label}</span>{' '}
+          Something coming up, or a stocking decision to make. Prepare ahead.</li>
+      </ul>
+      <p>Click a card to see the items it is about.</p>
+    </InfoTip>
+  );
+}
 
 export function AdvisoriesPanel({ advisories, setPage }) {
   if (!advisories) return <Loading label="Loading advisories…" />;
@@ -150,12 +171,9 @@ function AdvisoryCard({ advisory, setPage }) {
 
       {open && (
         <div className="advisory__body stagger stagger--settle">
-          {advisory.basis && (
-            <div className="advisory__basis">
-              <span className="advisory__basis-label">Explanation for Advisory</span>
-              {advisory.basis}
-            </div>
-          )}
+          {/* One short line at most (app.py words it): the card's own sentence
+              already says what to do, so this only adds what it leaves out. */}
+          {advisory.basis && <p className="advisory__basis">{advisory.basis}</p>}
 
           {outlook && <AdvisoryOutlook o={outlook} />}
 
@@ -347,13 +365,11 @@ function AdvisoryOutlook({ o }) {
           <span>About <b>{num(Math.round(o.per_day))} units</b> per selling day</span>
           <span className="advisory__expect-lift">{o.lift.toFixed(2)}× a regular day</span>
         </div>
-        <div className="hint">
-          A regular day now sells about {num(Math.round(o.baseline_per_day))} units (the average of{' '}
-          {num(o.baseline_days)} tallied regular days, {usDate(o.baseline_from)} – {usDate(o.baseline_to)}).{' '}
-          {o.kind === 'regular'
-            ? 'These are regular days on the calendar.'
-            : <>{kindText} sold {o.lift.toFixed(2)}× a regular day ({num(o.past_days)} tallied days so far
-              {o.past_days < FEW_DAYS ? ', too few to be sure' : ''}).</>}
+        <div className="hint"
+             title={`Average of ${o.baseline_days} tallied regular days, ${usDate(o.baseline_from)} – ${usDate(o.baseline_to)}`}>
+          A regular day sells about {num(Math.round(o.baseline_per_day))} units.
+          {o.kind !== 'regular' && o.past_days < FEW_DAYS
+            && <> {kindText}: only {num(o.past_days)} so far, so treat this as a rough guide.</>}
         </div>
       </div>
 
@@ -372,8 +388,7 @@ function AdvisoryOutlook({ o }) {
           <div className="hint">
             {ly.per_day == null
               ? 'Nothing was tallied in that window last year.'
-              : <>Last year it sold <b>{num(Math.round(ly.per_day))}</b> per selling day ({ly.recorded_days} of
-                its {ly.window_days} days tallied), against about {num(Math.round(o.per_day))} expected this time.</>}
+              : <>Last year: <b>{num(Math.round(ly.per_day))}</b> per selling day.</>}
           </div>
         </div>
       ) : (

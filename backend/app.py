@@ -4276,10 +4276,9 @@ def get_advisories():
                            "ensure Fast-moving items (uniforms, IDs, school supplies) are stocked.",
             "date_range": [run["start"], run["end"]],
             "has_forecast": has_forecast,
-            # Plain words, for store staff: no table, column or script names.
-            "basis": f"The school calendar marks {_days(run['days'])} coming up as enrollment, "
-                     "the store's busiest time of year. The items listed are the fast-moving "
-                     "ones, which are what enrollment buyers come for.",
+            # One short line for store staff, saying only what the description
+            # does not: no table, column or script names, no method.
+            "basis": "Enrollment buyers come for the fast-moving items listed below.",
             "items": affected_items(("F",)),
             "outlook": outlook(run, past_enrollment),
         })
@@ -4300,9 +4299,8 @@ def get_advisories():
                            "restock as usual.",
             "date_range": [run["start"], run["end"]],
             "has_forecast": has_forecast,
-            "basis": f"The school calendar marks {_days(run['days'])} coming up as exam week. "
-                     "In past exam weeks the store sold about as much a day as on regular "
-                     "days, though some weeks were busier or quieter than others.",
+            # None: the description already says all there is to say.
+            "basis": None,
             "items": affected_items(("F",)),
             "outlook": outlook(run, past_exams),
         })
@@ -4319,11 +4317,8 @@ def get_advisories():
                            f"Event on {_us_date(event['event_date'])}. Check stock for high-demand items.",
             "date_range": [event["event_date"], event["event_date"]],
             "has_forecast": has_forecast,
-            "basis": f"This event is on the store's calendar for {_us_date(event['event_date'])}"
-                     + (f", week {event['semester_week']} of the semester."
-                        if event["semester_id"] and event["semester_week"] else ".")
-                     + " Events bring more buyers than a regular day, so the fast-moving "
-                       "items are listed to check.",
+            "basis": "Events bring more buyers than a regular day: check the fast-moving "
+                     "items listed below.",
             "items": affected_items(("F",)),
             # The event's own day takes the event lift even where Dim_Date does
             # not flag it: it is in Event_Log because it is an event.
@@ -4374,12 +4369,8 @@ def get_advisories():
                                + stock_note,
                 "date_range": None,
                 "has_forecast": True,
-                "basis": "The demand forecast looks at each item's recent sales and the school "
-                         "calendar to estimate how many units it will sell over the next 30 days. "
-                         "These are the fast-moving items it expects to sell the most. Each is "
-                         "compared with the stock from its last inventory count: an item with "
-                         "less on hand than it is expected to sell will run out before the month "
-                         "is over unless it is reordered.",
+                "basis": "An item with less on hand than its expected sales runs out within "
+                         "the month unless it is reordered.",
                 "items": items,
             })
 
@@ -4396,8 +4387,7 @@ def get_advisories():
                                    "forecast-based advisories."),
             "date_range": None,
             "has_forecast": has_forecast,
-            "basis": "Nothing on the school calendar is coming up: no enrollment, no exam "
-                     "week and no store event.",
+            "basis": None,
             "items": [],
         })
 
@@ -4467,11 +4457,7 @@ def _decision_rule_advisories(c, products, enrollment_runs, upcoming_events,
                            f"marketing during {during}.",
             "date_range": [window[1], window[2]] if window else None,
             "has_forecast": has_forecast,
-            "basis": "These items do sell, but too rarely to count as fast-moving, so the "
-                     "system does not forecast them one by one. The way to move them is a "
-                     "promotion. The items with the most stock on hand come first. Items that "
-                     "have been slow for two semesters in a row are under Review for "
-                     "Discontinuation instead.",
+            "basis": "Items with the most stock on hand are listed first.",
             "items": affected_items(ids=most_stock_first(promote)),
         })
 
@@ -4487,11 +4473,7 @@ def _decision_rule_advisories(c, products, enrollment_runs, upcoming_events,
                            "Decide whether to keep carrying them.",
             "date_range": None,
             "has_forecast": has_forecast,
-            "basis": "Each item's average sales per selling day were worked out for each of the "
-                     "last two semesters. An item the store carried but that is missing from a "
-                     "semester's tally sheets counts as selling none that semester. The limit "
-                     "can be changed on the FSN Classification page; this card uses the "
-                     f"default, {rules['default_threshold']:g} a day.",
+            "basis": "The limit can be changed on the FSN Classification page.",
             "items": affected_items(ids=most_stock_first(review)),
         })
 
@@ -4510,9 +4492,7 @@ def _decision_rule_advisories(c, products, enrollment_runs, upcoming_events,
                            "marking them down for clearance, or discontinuing them.",
             "date_range": None,
             "has_forecast": has_forecast,
-            "basis": "These items have never recorded a sale, so the system leaves them out of "
-                     "every reorder suggestion. Only the ones that still have stock on hand are "
-                     "listed: without stock there is nothing to clear out.",
+            "basis": "These are never included in reorder suggestions.",
             "items": affected_items(ids=most_stock_first(holding)),
         })
 

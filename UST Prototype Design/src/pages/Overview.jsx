@@ -13,7 +13,7 @@ import Icon from '../components/Icon';
 import ActiveThumb from '../components/ActiveThumb';
 import InfoTip from '../components/InfoTip';
 import SearchSelect from '../components/SearchSelect';
-import { AdvisoriesPanel, AdvisoriesJump } from '../components/Advisories';
+import { AdvisoriesPanel, AdvisoriesJump, AdvisoriesInfo } from '../components/Advisories';
 import { OrderAheadLine } from '../components/OrderAhead';
 import ItemHistory from '../components/ItemHistory';
 import { ADVISORIES_ANCHOR, ORDER_AHEAD_ANCHOR, TALLY_TAB_KEY } from '../config';
@@ -174,7 +174,12 @@ export default function Overview({ filters, setPage, setView, user, saleMonths =
           what the topbar's Advisories button scrolls to on this page
           (App.jsx); on every other page that button opens them in a dialog. */}
       <div id={ADVISORIES_ANCHOR} ref={advisoriesRef} style={{ scrollMarginTop: 12 }}>
-        <div className="card-h"><span className="section-h">Upcoming Event Advisories</span></div>
+        <div className="card-h">
+          <span className="card-h__title">
+            <span className="section-h">Upcoming Event Advisories</span>
+            <AdvisoriesInfo />
+          </span>
+        </div>
         <AdvisoriesPanel advisories={advisories} setPage={setPage} />
       </div>
 

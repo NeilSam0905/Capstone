@@ -408,6 +408,9 @@ html[data-chrome="light"] .nav__item.active { color: var(--accent-deep); }
 .tag--info { color: var(--info); background: var(--info-bg); border-color: var(--info-line); }
 .tag--hvl  { color: var(--hvl);  background: var(--hvl-bg);  border-color: var(--hvl-line); }
 .tag--gold { color: var(--gold-deep); background: var(--gold-wash); border-color: var(--gold-line); }
+/* An advisory's "Act now": a solid fill in the card's urgency colour, so it
+   stands apart from "Plan for"'s light gold tint. White on --warn is 5.2:1. */
+.tag--urgent { color: #fff; background: var(--warn); border-color: var(--warn); }
 
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
@@ -1620,10 +1623,10 @@ button.advisory__head:focus-visible { outline: 2px solid var(--accent); outline-
 .advisory__chev.is-open { transform: rotate(-135deg); }
 
 .advisory__body { padding: 0 18px 18px 21px; }
+/* One short line under the card's sentence, not a boxed paragraph. */
 .advisory__basis {
-  font-size: 12px; color: var(--text-2); line-height: 1.6;
-  background: var(--bg); border: 1px solid var(--line-soft);
-  border-radius: var(--r-sm); padding: 11px 13px; margin: 4px 0 14px;
+  font-size: 12px; color: var(--text-2); line-height: 1.5;
+  margin: 0 0 12px;
 }
 .advisory__basis-label {
   display: block; font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
