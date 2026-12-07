@@ -29,6 +29,13 @@ A cost applies to both EOQ cost scenarios (low admin cost, high goods value):
 a typed cost is the store's own figure, which replaces both estimates.
 """
 import math
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.append(ROOT)        # forecasting/; appended so backend's own modules stay first
+from forecasting import ordering  # noqa: E402
 
 # field: (lowest, highest, label, whole number)
 FIELDS = {
@@ -85,20 +92,12 @@ def load(con):
     return {r[0]: dict(zip(cols, r)) for r in rows}
 
 
-def eoq(annual, ordering, holding):
-    """step5_prescriptive.eoq: 0.0 unless every input is positive."""
-    if annual and ordering and holding and annual > 0 and ordering > 0 and holding > 0:
-        return math.sqrt(2.0 * annual * ordering / holding)
-    return 0.0
-
-
-def total_cost(annual, ordering, holding, q):
-    """step5_prescriptive.total_cost: TC(Q) = (D/Q)*S + (Q/2)*H, pesos a
-    year of ordering and holding when every order is Q units. None without
-    every input."""
-    if not q or q <= 0 or not annual or not ordering or not holding:
-        return None
-    return (annual / q) * ordering + (q / 2.0) * holding
+# step5_prescriptive.eoq / total_cost, from the one module every stage shares:
+# EOQ = sqrt(2DS/H) (0.0 unless every input is positive), and TC(Q) =
+# (D/Q)*S + (Q/2)*H, pesos a year of ordering and holding when every order is
+# Q units (None without every input).
+eoq = ordering.eoq
+total_cost = ordering.total_cost
 
 
 _total_cost = total_cost
@@ -161,8 +160,9 @@ def apply(item, setting):
 def figures(item, review_days):
     """What the settings form shows for an item: the inputs, the reorder
     point and EOQ they give, and the order they lead to today. The order uses
-    app._reorder_items' rule (order-up-to = reorder point + one review period
-    of demand), so a preview matches the table once saved."""
+    app._reorder_items' rule (forecasting/ordering.py: the larger of the
+    capped EOQ and the shortfall to the reorder point + one review period of
+    demand), so a preview matches the table once saved."""
     d = item["avg_daily_demand"] or 0.0
     low = item["scenarios"].get("low_admin_cost") or {}
     rop = item["reorder_point"]
@@ -171,6 +171,11 @@ def figures(item, review_days):
     target = rop + review_days * d
     annual = item["annual_demand"]
     q = low.get("eoq")
+    if stock is None:
+        order = None
+    else:
+        order, _rule = ordering.order_quantity(
+            needs, ordering.shortfall(target, stock) if needs else 0, q, annual)
     return {
         "lead_time_days": item["lead_time_days"],
         "safety_stock": item["safety_stock"],
@@ -182,6 +187,5 @@ def figures(item, review_days):
         "eoq_exceeds_annual_demand": None if not q or not annual else q > annual,
         "stock_on_hand": stock,
         "needs_reorder": needs,
-        "suggested_order_qty": None if stock is None else (
-            max(0, math.ceil(round(target - stock, 6))) if needs else 0),  # rounded up, as /api/reorder
+        "suggested_order_qty": order,          # rounded up, as /api/reorder
     }

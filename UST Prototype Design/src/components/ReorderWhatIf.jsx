@@ -109,10 +109,10 @@ export default function ReorderWhatIf({ item, onClose }) {
                   placeholder={String(item.lead_time_days)} />
         <NumField id="stock_on_hand" label="Stock on hand (units)" form={form} set={set} errors={errors}
                   placeholder={item.current_stock != null ? String(item.current_stock) : 'No count yet'} />
-        <NumField id="ordering_cost_php" label="Ordering cost (₱ per order, EOQ only)" form={form} set={set}
+        <NumField id="ordering_cost_php" label="Ordering cost (₱ per order)" form={form} set={set}
                   errors={errors} step="any"
                   placeholder={low.ordering_cost_php != null ? String(low.ordering_cost_php) : ''} />
-        <NumField id="holding_cost_php" label="Holding cost (₱ per unit per year, EOQ only)" form={form}
+        <NumField id="holding_cost_php" label="Holding cost (₱ per unit per year)" form={form}
                   set={set} errors={errors} step="any"
                   placeholder={low.holding_cost_php_per_unit_year != null
                     ? String(Number(low.holding_cost_php_per_unit_year.toFixed(4))) : ''} />

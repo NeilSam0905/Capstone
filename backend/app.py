@@ -57,7 +57,8 @@ import summary_report
 import validation
 import whatif
 import reorder_settings
-from forecasting import error_cost   # repo root; on sys.path via whatif
+import eoq_savings
+from forecasting import error_cost, ordering   # repo root; on sys.path via whatif
 import names                  # after pipeline: it needs scripts/ on sys.path
 import order_types            # scripts/order_types.py
 import calendar_extent        # scripts/calendar_extent.py
@@ -1535,13 +1536,11 @@ INSUFFICIENT_DATA_NOTE = (
 )
 
 ORDER_QTY_NOTE = (
-    "Suggested quantity brings stock up to the reorder point plus "
-    f"{REVIEW_PERIOD_DAYS} days of demand at the observed rate. It is deliberately "
-    "not EOQ: under the provisional ordering/holding costs (Block 5/B9, still "
-    "estimates), EOQ works out larger than a whole year of demand for nearly "
-    "every SKU, so ordering it would mean buying years of stock. EOQ stays in "
-    "the table below as the theoretical figure, flagged where it exceeds annual "
-    "demand."
+    "When stock is at or below the reorder point, the order is the larger of the "
+    f"EOQ (at most {ordering.EOQ_CAP_MONTHS} months of the item's sales) and what "
+    f"brings stock up to the reorder point plus {REVIEW_PERIOD_DAYS} days of demand. "
+    "EOQ uses a holding cost of 25% of the item's own price a year; the ordering and "
+    "holding costs are still estimates (Block 5/B9)."
 )
 
 
@@ -1568,17 +1567,11 @@ def get_reorder():
         i["price_php"] = price
         i["units_short"] = short
         i["php_at_stake"] = None if short is None or price is None else short * price
-        # What EOQ would save a year against ordering the suggested quantity
-        # each time: TC(order qty) - TC(EOQ), TC(Q) = (D/Q)S + (Q/2)H, with
-        # the low admin-cost scenario's costs (after saved settings). Always
-        # >= 0, as EOQ minimises TC; it says nothing of storage, cash or how
-        # long that much stock lasts. None unless the item is due.
-        low = i["scenarios"].get("low_admin_cost") or {}
-        args = (i["annual_demand"], low.get("ordering_cost_php"), low.get("holding_cost_php_per_unit_year"))
-        at_order = reorder_settings.total_cost(*args, i["suggested_order_qty"]) if i["needs_reorder"] else None
-        at_eoq = reorder_settings.total_cost(*args, low.get("eoq"))
-        i["cost_at_order_qty"] = at_order
-        i["eoq_saving_php"] = None if at_order is None or at_eoq is None else max(0.0, at_order - at_eoq)
+    # What ordering by EOQ saves a year against how often the store orders the
+    # item now (panel comment G): TC(habit) - TC(capped EOQ), TC(Q) = (D/Q)S +
+    # (Q/2)H, at the item's own costs (after saved settings). Signed: where the
+    # store already orders less often and ordering is dear, the habit is cheaper.
+    savings = eoq_savings.apply(c, items)
 
     priced = [i for i in items if i["policy_state"] == POLICY_STATE_PRICED]
     flagged = [i for i in items if i["policy_state"] == POLICY_STATE_INSUFFICIENT]
@@ -1612,6 +1605,8 @@ def get_reorder():
                 "review_period_days": REVIEW_PERIOD_DAYS,
                 "order_qty_note": ORDER_QTY_NOTE,
                 "eoq_exceeding_annual_demand": eoq_over,
+                "eoq_orders": sum(1 for i in due if i.get("order_rule") == "eoq"),
+                **savings,
             },
         },
     })
@@ -1712,6 +1707,13 @@ def get_reorder_method():
         "inventory_value_high": p("assumption.inventory_value_php_high"),
         "units_on_hand": p("assumption.units_on_hand_estimate"),
         "holding_cost": p("derived.holding_cost_php_per_unit_year"),
+        "holding_rate_per_item": p("assumption.holding_cost_per_item_rate"),
+        "eoq_cap_months": p("policy.eoq_cap_months") or ordering.EOQ_CAP_MONTHS,
+        "holding_basis": {r["basis"] or "store_average": r["items"] for r in dbmod.rows(c, """
+            SELECT holding_cost_basis AS basis, COUNT(DISTINCT product_id) AS items
+              FROM Result_Prescriptive WHERE rate_source IS NOT 'insufficient_data'
+             GROUP BY 1""")} if "holding_cost_basis" in {
+                r["name"] for r in dbmod.rows(c, "PRAGMA table_info(Result_Prescriptive)")} else {},
         "ordering_cost_low": p("assumption.ordering_cost_low_admin_php"),
         "ordering_cost_high": p("assumption.ordering_cost_high_goods_value_php"),
         "buffer_quantile": p("service.buffer_quantile"),
@@ -1940,6 +1942,10 @@ def _reorder_items(c, apply_settings=True):
             item["order_up_to_level"] = None
             item["suggested_order_qty"] = None
             item["suggested_order_min"] = None
+            item["shortfall_qty"] = None
+            item["order_rule"] = None
+            item["eoq_order_qty"] = None
+            item["eoq_capped"] = None
             for scen in item["scenarios"].values():
                 scen["exceeds_annual_demand"] = None
             continue
@@ -1960,23 +1966,24 @@ def _reorder_items(c, apply_settings=True):
         item["needs_reorder"] = stock is not None and stock <= rop
         item["approaching_rop"] = stock is not None and rop < stock <= rop * 1.2
 
-        # Order-up-to quantity, NOT EOQ. See ORDER_QTY_NOTE: EOQ under the
-        # current provisional cost inputs comes out larger than a year of
-        # demand for essentially every SKU, so it cannot be handed to staff
-        # as "order this many". This is the textbook (s, S) alternative -
-        # bring stock up to the reorder point plus one review period of
-        # demand - and it uses only the three inputs that are actually
-        # measured here (on-hand, ADUS, lead time), not the two cost
-        # estimates that are still guesses.
+        # The order (panel comment G, forecasting/ordering.py): when due, the
+        # larger of the EOQ - capped at EOQ_CAP_MONTHS of demand so a slow
+        # seller is not bought years ahead - and the shortfall, what brings
+        # stock up to the reorder point plus one review period of demand (the
+        # order this page used before EOQ had a per-item holding cost).
         # Rounded UP: a part unit can't be ordered, and rounding to nearest
         # left items flagged "Reorder now" with an order of 0 (a gap under
         # half a unit) and others a unit short (2.5 -> 2). round(.., 6) drops float noise
         # so an exact 14.0 isn't pushed to 15.
         target = rop + REVIEW_PERIOD_DAYS * add
         item["order_up_to_level"] = round(target, 1)
-        item["suggested_order_qty"] = (
-            max(0, math.ceil(round(target - stock, 6))) if item["needs_reorder"] else 0
-        )
+        low = item["scenarios"].get("low_admin_cost") or {}
+        short = ordering.shortfall(target, stock) if item["needs_reorder"] else 0
+        item["shortfall_qty"] = short
+        item["suggested_order_qty"], item["order_rule"] = ordering.order_quantity(
+            item["needs_reorder"], short, low.get("eoq"), item["annual_demand"])
+        item["eoq_order_qty"] = ordering.order_size(low.get("eoq"), item["annual_demand"])
+        item["eoq_capped"] = ordering.is_capped(low.get("eoq"), item["annual_demand"])
         # The same order without the safety stock: what the expected sales
         # alone would use up. The pair is the range the Overview shows, so a
         # provisional quantity is not read as exact - the low end if delivery
@@ -1989,7 +1996,7 @@ def _reorder_items(c, apply_settings=True):
 
         for scen in item["scenarios"].values():
             scen["exceeds_annual_demand"] = bool(
-                item["annual_demand"] and scen["eoq"] > item["annual_demand"]
+                item["annual_demand"] and scen["eoq"] and scen["eoq"] > item["annual_demand"]
             )
 
     return sorted(by_product.values(), key=lambda i: i["item_name"])

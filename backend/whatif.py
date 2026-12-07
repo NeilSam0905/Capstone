@@ -9,8 +9,10 @@ figures the Reorder table shows:
 
   reorder point    = daily demand x lead time + safety stock
   order-up-to      = reorder point + one review period (30 days) of demand
-  suggested order  = order-up-to - stock on hand, when stock <= reorder point
   EOQ              = sqrt(2 x yearly demand x ordering cost / holding cost)
+  suggested order  = when stock <= reorder point, the larger of the EOQ (at
+                     most 6 months of demand) and order-up-to - stock on hand
+                     (forecasting/ordering.py)
 
 What can be changed, and the one approximation:
 
@@ -20,8 +22,8 @@ What can be changed, and the one approximation:
                     re-measured here; growing with the square root of the lead
                     time is the textbook rule, and a zero buffer stays zero.
   stock on hand     counts are often old, so a fresh count can be typed in.
-  ordering cost,    EOQ only. The suggested order uses neither cost, which is
-  holding cost      why it is what the dashboard suggests (ORDER_QTY_NOTE).
+  ordering cost,    the EOQ, and through it the suggested order whenever the
+  holding cost      EOQ is the larger of the two.
   what is coming    extra demand the store knows is coming before a delivery
                     ordered today could arrive; it joins the reorder point the
                     way the lead-time demand does:
@@ -44,7 +46,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.append(ROOT)        # forecasting/; appended so backend's own modules stay first
-from forecasting import day_kinds  # noqa: E402
+from forecasting import day_kinds, ordering  # noqa: E402
 
 TERM_START_DAYS = 7 * day_kinds.TERM_START_WEEKS
 
@@ -122,14 +124,16 @@ def _figures(d, annual, lead_time, safety_stock, stock, extra, ordering_cost, ho
     lead_demand = d * lead_time
     rop = lead_demand + safety_stock + extra
     target = rop + review_days * d
+    eoq = (math.sqrt(2 * annual * ordering_cost / holding_cost)
+           if annual and ordering_cost and holding_cost else None)
     if stock is None:
         needs = order = short = None
     else:
         needs = stock <= rop
-        order = max(0, math.ceil(round(target - stock, 6))) if needs else 0  # rounded up, as /api/reorder
+        # rounded up, as /api/reorder: the larger of the capped EOQ and the shortfall
+        order, _rule = ordering.order_quantity(
+            needs, ordering.shortfall(target, stock) if needs else 0, eoq, annual)
         short = units_short(d, lead_time, stock, extra)
-    eoq = (math.sqrt(2 * annual * ordering_cost / holding_cost)
-           if annual and ordering_cost and holding_cost else None)
     return {
         "lead_time_days": lead_time,
         "stock_on_hand": stock,
@@ -201,7 +205,8 @@ def compute(item, price, lifts, enrollment_days, params, review_days):
     s = params.get("ordering_cost_php", s0)
     h = params.get("holding_cost_php", h0)
     if s != s0 or h != h0:
-        notes.append("EOQ uses the costs typed here. The suggested order uses neither cost.")
+        notes.append("EOQ uses the costs typed here. The suggested order follows it when the "
+                     "EOQ is larger than what the shelf needs.")
 
     what_if = _figures(d, annual, lt, ss, stock, extra, s, h, price, review_days)
     return {

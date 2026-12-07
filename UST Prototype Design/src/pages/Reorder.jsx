@@ -324,6 +324,7 @@ export default function Reorder({ filters }) {
               </span>
             </div>
           )}
+          <EoqSavingsTotal s={summary} />
         </div>
       )}
 
@@ -458,11 +459,15 @@ function FormulaList({ m }) {
           </MethodRow>
         </MethodBlock>
         </Formula>
-        <Formula name="Order Quantity" text={`Reorder Point + ${m.review_period_days} days of demand − stock on hand`}>
+        <Formula name="Order Quantity"
+                 text={`the larger of the EOQ and Reorder Point + ${m.review_period_days} days of demand − stock on hand`}>
           <MethodBlock title="Order Quantity staff actually see"
-          formula={`Order = Reorder Point + ${m.review_period_days} days of demand − stock on hand`}
-          note="Brings stock back up to the Reorder Point plus one more month of sales."
+          formula={`Order = the larger of EOQ (at most ${m.eoq_cap_months} months of sales) and Reorder Point + ${m.review_period_days} days of demand − stock on hand`}
+          note="The EOQ is the cheapest order size at the estimated costs. When the shelf needs more than that, the order brings stock back up to the Reorder Point plus one more month of sales."
           rule="Nothing is ordered while stock is above the Reorder Point.">
+          <MethodRow input="EOQ" value={`Capped at ${m.eoq_cap_months} months of the item's sales`}>
+            The cap keeps a slow seller from being bought years ahead.
+          </MethodRow>
           <MethodRow input={`${m.review_period_days} days of demand`} value="Average daily demand × 30">
             One review period, so an order lasts until the next one is placed.
           </MethodRow>
@@ -473,8 +478,8 @@ function FormulaList({ m }) {
         </Formula>
         <Formula name="EOQ" text="√(2 × yearly demand × ordering cost ÷ holding cost)">
           <MethodBlock title="EOQ" formula="EOQ = √(2 × D × S ÷ H)"
-          note="With these costs, EOQ comes out larger than a whole year of demand for almost every item."
-          rule="EOQ is for reference only. Buy the Order Quantity.">
+          note="The order size at which a year of ordering and holding costs least. Its saving is shown against how often the store orders each item now, read from the monthly stock counts."
+          rule="EOQ sets the order whenever it is larger than what the shelf needs.">
           <MethodRow input="D, yearly demand" value="365 × average daily demand">
             <b>The store&rsquo;s tally sheets</b>, as above.
           </MethodRow>
@@ -486,11 +491,15 @@ function FormulaList({ m }) {
             <b>The USTore&rsquo;s own figure</b> of ₱200,000–500,000 per month, taken at the low end as if it were
             the cost of one order.
           </MethodRow>
-          <MethodRow input="H, holding cost" value={`${peso(m.holding_cost)} per unit per year`}>
-            <b>Worked out:</b> {Math.round(m.holding_rate * 100)}% yearly holding rate (assumption)
-            × {peso(m.inventory_value_mid)} inventory value (midpoint of the store&rsquo;s{' '}
-            {peso(m.inventory_value_low)}–{peso(m.inventory_value_high)}) ÷ {num(m.units_on_hand)} units on hand
-            (inventory workbook, March 2026).
+          <MethodRow input="H, holding cost"
+                     value={`${Math.round((m.holding_rate_per_item ?? m.holding_rate) * 100)}% of the item's price per year`}>
+            <b>Assumption:</b> a yearly holding rate on each item&rsquo;s own selling price
+            ({num(m.holding_basis?.item_price ?? 0)} items). The purchase cost is not in the data.
+            {m.holding_basis?.store_average > 0 && (
+              <> An item with no price ({num(m.holding_basis.store_average)}) uses the store average,{' '}
+                {peso(m.holding_cost)} per unit: {Math.round(m.holding_rate * 100)}% × {peso(m.inventory_value_mid)}{' '}
+                inventory value ÷ {num(m.units_on_hand)} units on hand.</>
+            )}
           </MethodRow>
         </MethodBlock>
         </Formula>
@@ -564,7 +573,7 @@ function WhatIfGuide() {
     ['gold', 'Busy period', 'Enrollment or the start of a term, when sales run above a regular day. See how much more stock to keep.'],
     ['info', 'Bulk order', 'An office or organization buys many at once. See whether it leaves the shelf short.'],
     ['warn', 'Lead time', 'The supplier takes more (or fewer) days to deliver. See how the Reorder Point moves.'],
-    ['ok', 'Costs', 'A different cost per order or cost of keeping stock. This changes the EOQ only.'],
+    ['ok', 'Costs', 'A different cost per order or cost of keeping stock. This changes the EOQ, and the order when the EOQ sets it.'],
   ];
   return (
     <InfoTip text="What if?" label="How to use What if" width={440}>
@@ -695,14 +704,18 @@ function ItemDetail({ row, onWhatIf, onEdit }) {
         <OrderBox row={row} facts={priced && (hasEoq ? stockFacts : [...stockFacts, ...rateFacts])} />
         {hasEoq && (
           <div className="ro-act ro-act--eoq"
-               title={'Economic order quantity, at the estimated ordering and holding costs'
-                 + (high?.eoq ? ` (${num(high.eoq)} with the high goods-value cost)` : '')}>
+               title={'Economic order quantity: the cheapest order size at the estimated ordering and holding costs'
+                 + (row.eoq_capped ? `. Capped at 6 months of sales (the formula gives ${num(low.eoq)})` : '')
+                 + (high?.eoq ? `. ${num(high.eoq)} with the high goods-value ordering cost` : '')}>
             <div className="ro-act__k"><Icon name="peso" size={12} />EOQ</div>
-            <div className="ro-act__big"><b>{num(low.eoq)}</b> {Math.round(low.eoq) === 1 ? 'unit' : 'units'}</div>
+            <div className="ro-act__big">
+              <b>{num(row.eoq_order_qty)}</b> {row.eoq_order_qty === 1 ? 'unit' : 'units'}
+            </div>
             {row.eoq_saving_php > 0 && (
-              <p title={`Ordering and holding a year: ${pesoWhole(row.cost_at_order_qty)} ordering`
-                + ` ${num(row.suggested_order_qty)} each time, ${pesoWhole(row.cost_at_order_qty - row.eoq_saving_php)}`
-                + ` ordering ${num(low.eoq)}`}>
+              <p title={`A year of ordering and holding: ${pesoWhole(row.cost_at_habit)} ordering about`
+                + ` ${habitTimes(row.habit_orders_per_year)} a year as now`
+                + (row.habit_source === 'counted' ? ' (from its stock counts)' : " (the store's typical item)")
+                + `, ${pesoWhole(row.cost_at_eoq_order)} ordering ${num(row.eoq_order_qty)} each time`}>
                 Saves about <b>{pesoWhole(row.eoq_saving_php)}</b> a year
               </p>
             )}
@@ -794,7 +807,9 @@ function OrderBox({ row, facts }) {
   } else if (row.needs_reorder) {
     const qty = row.suggested_order_qty;
     big = <><b>{num(qty)}</b> {qty === 1 ? 'unit' : 'units'}</>;
-    tip = 'Brings stock back up to the reorder point plus 30 more days of sales';
+    tip = row.order_rule === 'eoq'
+      ? `The EOQ: the cheapest order size at the estimated costs. The shelf needs ${num(row.shortfall_qty)}.`
+      : 'Brings stock back up to the reorder point plus 30 more days of sales';
     // When it lands if ordered now: the lead time on from today, in the
     // store's time.
     const arrives = row.lead_time_days != null ? new Date() : null;
@@ -820,6 +835,44 @@ function OrderBox({ row, facts }) {
       <div className="ro-act__big">{big}</div>
       {detail}
       {facts && <BoxFacts facts={facts} />}
+    </div>
+  );
+}
+
+/** "twice", "1.5 times": how often an item is ordered a year. */
+function habitTimes(n) {
+  if (n == null) return '—';
+  const r = Math.round(n * 10) / 10;
+  return r === 1 ? 'once' : r === 2 ? 'twice' : `${r} times`;
+}
+
+/** Under the list: what ordering by EOQ saves a year across every priced item,
+ *  against how often the store orders each one now (GET /api/reorder's
+ *  summary, panel comment G). The high ordering-cost reading is in the (i). */
+function EoqSavingsTotal({ s }) {
+  if (!s?.eoq_saving_items) return null;
+  return (
+    <div className="eoq-total">
+      <span>
+        Ordering by EOQ saves about <b>{pesoWhole(s.eoq_saving_total_php)}</b> a year across{' '}
+        {num(s.eoq_saving_items)} items, against how often the store orders them now.
+      </span>
+      <InfoTip label="How the EOQ saving is worked out" width={460}>
+        <div className="infotip__h">What ordering by EOQ saves</div>
+        <p>
+          For each item, a year of ordering and holding costs at the store&rsquo;s current habit, minus the same
+          costs when every order is the EOQ (at most {s.eoq_cap_months} months of sales).
+        </p>
+        <p>
+          The current habit is read from the monthly stock counts: a month whose count went up had a delivery.
+          {' '}{num(s.habit_counted_items)} items have enough counts; the rest take the typical item&rsquo;s{' '}
+          {habitTimes(s.habit_orders_per_year_median)} a year.
+        </p>
+        <p>
+          At ₱1,250 per order. If an order really costs ₱200,000 (the store&rsquo;s monthly figure read as one
+          order), the saving is {pesoWhole(s.eoq_saving_total_high_php)} a year. Both costs are still estimates.
+        </p>
+      </InfoTip>
     </div>
   );
 }

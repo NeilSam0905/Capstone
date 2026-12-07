@@ -223,10 +223,10 @@ export default function ReorderSettings({ open, items = [], initialId = null, on
                   hint="Extra kept for a slow delivery or a busy week." />
         <NumField id="ordering_cost_php" label="Ordering cost (₱ per order)" form={form} set={set}
                   errors={errors} step="any" placeholder={ph('ordering_cost_php', 2)}
-                  hint="Used for EOQ only." />
+                  hint="Sets the EOQ, and the order when the EOQ is larger." />
         <NumField id="holding_cost_php" label="Holding cost (₱ per unit per year)" form={form} set={set}
                   errors={errors} step="any" placeholder={ph('holding_cost_php', 4)}
-                  hint="Used for EOQ only." />
+                  hint="Sets the EOQ, and the order when the EOQ is larger." />
         <div className="field col-2">
           <label htmlFor="rs-note">Reason (optional)</label>
           <input id="rs-note" type="text" maxLength={300} value={form.note}

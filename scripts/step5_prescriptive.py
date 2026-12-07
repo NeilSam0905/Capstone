@@ -12,9 +12,17 @@ Where the numbers come from
    embroidered shirt, 28d jacket, 18d default/non-apparel). Run that
    script first; this one exits if any priced SKU has a NULL lead time.
 
-2. HOLDING COST (H) - USTore gave an inventory VALUE, not a holding
-   cost: approximately PHP 120,000-300,000 of stock on hand. Converted
-   here as:
+2. HOLDING COST (H) - PER ITEM since panel comment G (Dec 2026):
+
+       H (PHP / unit / year) = 25% x the item's own price
+
+   (forecasting/ordering.py::holding_cost). Each row records which basis it
+   used in `holding_cost_basis`: `item_price`, or `store_average` for an item
+   with no price, which keeps the blended figure below.
+
+   The blended figure, kept as that fallback and for the record. USTore gave
+   an inventory VALUE, not a holding cost: approximately PHP 120,000-300,000
+   of stock on hand. Converted as:
 
        annual holding cost (PHP) = 25% x inventory value
        H (PHP / unit / year)     = annual holding cost / units on hand
@@ -27,11 +35,11 @@ Where the numbers come from
        annual holding cost = 0.25 x 210,000       = PHP 52,500
        H                   = 52,500 / 36,051       = PHP 1.4563 / unit / year
 
-   This is a single BLENDED rate averaged across the whole catalogue -
-   it does not distinguish a PHP 30 keychain from a PHP 1,500 jacket,
-   because USTore gave one inventory-value figure, not a per-item
-   breakdown. That is a real limitation, not an oversight; flagged in
-   Dim_Parameters and here.
+   That single BLENDED rate did not distinguish a PHP 30 keychain from a
+   PHP 1,500 jacket. Against a median item price of PHP 377 it was far too
+   low, and it made EOQ larger than a whole year of demand for 218 of 223
+   priced items - which is why EOQ was "for reference only" until the
+   per-item rate replaced it.
 
 3. ORDERING COST (S) - USTore's figure (PHP 200,000-500,000/month) is
    ambiguous: it may be the admin/setup cost of placing an order (what
@@ -144,6 +152,7 @@ from forecasting.policy import (
     assign_service_tier, empirical_buffer, policy_fold_errors, resolve_rates,
     trailing_rate_fn,
 )
+from forecasting import ordering
 from step5a_set_lead_times import lead_time as lead_time_label, measured_lead_times
 
 DB_NAME = "ustore.db"
@@ -161,6 +170,18 @@ UNITS_ON_HAND_SOURCE = (
     "2026-04 excluded as a partial count (187 rows)"
 )
 H_PHP_PER_UNIT_YEAR = (HOLDING_COST_ANNUAL_RATE * INVENTORY_VALUE_MID) / UNITS_ON_HAND_ESTIMATE
+
+# Per-item holding cost (panel comment G). The rate is the same 25%, applied to
+# the item's own price instead of to the store's average unit value.
+HOLDING_BASIS_ITEM = "item_price"
+HOLDING_BASIS_STORE = "store_average"      # no price: the blended figure above
+
+
+def item_holding_cost(price):
+    """(H, basis) for one item: 25% of its price a year, or the blended
+    store-wide figure when it has no price."""
+    h = ordering.holding_cost(price, HOLDING_COST_ANNUAL_RATE)
+    return (h, HOLDING_BASIS_ITEM) if h is not None else (H_PHP_PER_UNIT_YEAR, HOLDING_BASIS_STORE)
 
 # ---- Ordering cost (S): two competing interpretations ----------------
 ORDERING_COST_SCENARIOS = {
@@ -236,6 +257,7 @@ CONTRACT_COLUMNS = {
     "buffer_quantile": "REAL",
     "buffer_source": "TEXT",
     "safety_stock_normal_legacy": "REAL",
+    "holding_cost_basis": "TEXT",       # item_price / store_average (panel comment G)
 }
 
 
@@ -477,7 +499,14 @@ def seed_dim_parameters(con, demand_method, buffer_quantile=None,
          f"units, {UNITS_ON_HAND_SOURCE} [{PROVISIONAL}]"),
         ("derived.holding_cost_php_per_unit_year", round(H_PHP_PER_UNIT_YEAR, 4),
          f"PHP/unit/year = 0.25 x {INVENTORY_VALUE_MID:,.0f} / {UNITS_ON_HAND_ESTIMATE:,.0f}; "
-         f"a single BLENDED rate across the whole catalogue, not per-item [{PROVISIONAL}]"),
+         f"a single BLENDED rate across the whole catalogue - now used only for an item "
+         f"with no price [{PROVISIONAL}]"),
+        ("assumption.holding_cost_per_item_rate", HOLDING_COST_ANNUAL_RATE,
+         f"fraction of the ITEM'S OWN PRICE taken as its holding cost per unit per year "
+         f"(EOQ's H); the selling price, as the purchase cost is not in the data [{PROVISIONAL}]"),
+        ("policy.eoq_cap_months", float(ordering.EOQ_CAP_MONTHS),
+         f"months of demand one EOQ order may cover; the order is the larger of the capped "
+         f"EOQ and the shortfall to the reorder point + review period [{PROVISIONAL}]"),
         ("assumption.ordering_cost_low_admin_php", ORDERING_COST_SCENARIOS["low_admin_cost"],
          f"PHP/order, midpoint of a plausible 500-2,000 admin-cost range [{PROVISIONAL}]"),
         ("assumption.ordering_cost_high_goods_value_php", ORDERING_COST_SCENARIOS["high_goods_value"],
@@ -656,7 +685,8 @@ def main():
         demand_label = "trailing_365d"
         print(f"Demand basis: trailing (trailing_365d)")
 
-    print(f"Holding cost H = {H_PHP_PER_UNIT_YEAR:.4f} PHP/unit/year "
+    print(f"Holding cost H = {HOLDING_COST_ANNUAL_RATE:.0%} of each item's price a year; "
+          f"items with no price keep {H_PHP_PER_UNIT_YEAR:.4f} PHP/unit/year "
           f"(0.25 x {INVENTORY_VALUE_MID:,.0f} / {UNITS_ON_HAND_ESTIMATE:,.0f})")
     print(f"Ordering cost scenarios: "
           f"low_admin_cost = PHP {ORDERING_COST_SCENARIOS['low_admin_cost']:,.0f}/order, "
@@ -897,18 +927,19 @@ def main():
             buffer_q = q
 
         rop = reorder_point(add, lt, ss)
+        H, h_basis = item_holding_cost(prices.get(pid))
 
         for scenario, S in ORDERING_COST_SCENARIOS.items():
-            q = eoq(annual, S, H_PHP_PER_UNIT_YEAR)
+            q = eoq(annual, S, H)
             out.append((
-                int(pid), cls, lt, lt_categories.get(pid), scenario, S, H_PHP_PER_UNIT_YEAR,
-                S / H_PHP_PER_UNIT_YEAR, add, annual, sigma, src, z,
+                int(pid), cls, lt, lt_categories.get(pid), scenario, S, H,
+                S / H, add, annual, sigma, src, z,
                 ss, rop, q,
-                total_cost(annual, S, H_PHP_PER_UNIT_YEAR, q),
-                total_cost(annual, S, H_PHP_PER_UNIT_YEAR, 0.5 * q),
-                total_cost(annual, S, H_PHP_PER_UNIT_YEAR, 2.0 * q),
+                total_cost(annual, S, H, q),
+                total_cost(annual, S, H, 0.5 * q),
+                total_cost(annual, S, H, 2.0 * q),
                 demand_label, 1, now,
-                st["rate_source"], buffer_q, buffer_src, ss_normal, tier,
+                st["rate_source"], buffer_q, buffer_src, ss_normal, tier, h_basis,
             ))
 
     # ---- the flagged rows: present, and explicitly without a number ----
@@ -917,14 +948,15 @@ def main():
     # rate to price it from. The scenario label says so rather than borrowing
     # one of the two real scenario names.
     for pid, fl in flagged.items():
+        H, h_basis = item_holding_cost(prices.get(pid))
         out.append((
             int(pid), fl["cls"], fl["lead_time_days"], lt_categories.get(pid),
-            "not_priced", 0.0, H_PHP_PER_UNIT_YEAR,
+            "not_priced", 0.0, H,
             None, None, None, None, INSUFFICIENT, None,
             None, None, None,
             None, None, None,
             demand_label, 1, now,
-            INSUFFICIENT, None, None, None, None,
+            INSUFFICIENT, None, None, None, None, h_basis,
         ))
 
     con.executemany("""
@@ -935,8 +967,8 @@ def main():
            safety_stock, reorder_point, eoq, cost_at_eoq, cost_at_half_eoq, cost_at_double_eoq,
            demand_method, is_provisional, generated_at,
            rate_source, buffer_quantile, buffer_source, safety_stock_normal_legacy,
-           service_tier)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           service_tier, holding_cost_basis)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     """, out)
 
     n_params = seed_dim_parameters(
@@ -1015,6 +1047,19 @@ def main():
             ss_nrm = float(np.mean([r[25] for r in priced_rows if r[25] is not None]))
             print(f"   mean safety stock : {ss_emp:8.3f} empirical  vs  {ss_nrm:8.3f} "
                   f"z*sigma (legacy)")
+
+    low_rows = [r for r in out if r[4] == "low_admin_cost"]
+    if low_rows:
+        n_item_h = sum(1 for r in low_rows if r[27] == HOLDING_BASIS_ITEM)
+        hs = sorted(r[6] for r in low_rows if r[27] == HOLDING_BASIS_ITEM)
+        over = sum(1 for r in low_rows if r[15] and r[9] and r[15] > r[9])
+        capped = sum(1 for r in low_rows if ordering.is_capped(r[15], r[9]))
+        print(f"\nHolding cost per item: {n_item_h} of {len(low_rows)} priced SKUs at "
+              f"{HOLDING_COST_ANNUAL_RATE:.0%} of their own price"
+              + (f" (median H = PHP {hs[len(hs) // 2]:,.2f}/unit/year)" if hs else "")
+              + f", {len(low_rows) - n_item_h} at the store average")
+        print(f"EOQ (low admin cost): above a year of demand for {over} of {len(low_rows)}; "
+              f"above the {ordering.EOQ_CAP_MONTHS}-month cap for {capped}")
 
     print(f"\nSKUs priced        : {len(stats)} (F+S with a demand rate; N excluded)")
     print(f"sigma via fallback : {n_fallback} of {len(stats)}  "
@@ -1198,6 +1243,20 @@ def run_gates(con, report=None):
                        "OR buffer_source NOT IN (?,?,?))",
                        (INSUFFICIENT, BUFFER_EMPIRICAL, BUFFER_NORMAL_FALLBACK,
                         BUFFER_NOT_STOCKED)).fetchone()[0], 0)
+
+    # Panel comment G: H is 25% of the item's own price wherever it has one.
+    have = {r[1] for r in con.execute("PRAGMA table_info(Result_Prescriptive)")}
+    if "holding_cost_basis" in have:
+        expect("rows with an unknown holding_cost_basis",
+               con.execute("SELECT COUNT(*) FROM Result_Prescriptive WHERE holding_cost_basis "
+                           "IS NULL OR holding_cost_basis NOT IN (?,?)",
+                           (HOLDING_BASIS_ITEM, HOLDING_BASIS_STORE)).fetchone()[0], 0)
+        expect("item_price rows whose H is not 25% of the price",
+               con.execute("""SELECT COUNT(*) FROM Result_Prescriptive r
+                              JOIN Dim_Product p ON p.product_id = r.product_id
+                              WHERE r.holding_cost_basis = ?
+                                AND ABS(r.holding_cost_php_per_unit_year - ? * p.unit_price_php) > 1e-9
+                           """, (HOLDING_BASIS_ITEM, HOLDING_COST_ANNUAL_RATE)).fetchone()[0], 0)
 
     expect("rows with wrong ordering cost for their scenario",
            con.execute("""SELECT COUNT(*) FROM Result_Prescriptive

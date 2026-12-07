@@ -260,7 +260,9 @@ def simulate(demand, opening, rop, order_qty, lead_time):
 
     Continuous review with lost sales. `order_qty <= 0` disables
     replenishment entirely, which is how the `none` arm runs the opening
-    stock down.
+    stock down. `order_qty` may also be a function of the inventory position
+    at the trigger, returning the units to order (tools/eoq_policy_simulation.py
+    uses that for an order that depends on how far stock has fallen).
     """
     on_hand = float(opening)
     pipeline = {}
@@ -269,6 +271,7 @@ def simulate(demand, opening, rop, order_qty, lead_time):
     orders = 0
     ordered_units = 0.0
     trace = np.empty(len(demand), dtype=float)
+    by_position = callable(order_qty)
 
     for t, d in enumerate(demand):
         on_hand += pipeline.pop(t, 0.0)
@@ -280,13 +283,16 @@ def simulate(demand, opening, rop, order_qty, lead_time):
             short += d - s
             stockout_days += 1
         trace[t] = on_hand
-        if order_qty > 0:
+        if by_position or order_qty > 0:
             position = on_hand + sum(pipeline.values())
             if position <= rop:
+                q = float(order_qty(position)) if by_position else order_qty
+                if q <= 0:
+                    continue
                 due = t + lead_time
-                pipeline[due] = pipeline.get(due, 0.0) + order_qty
+                pipeline[due] = pipeline.get(due, 0.0) + q
                 orders += 1
-                ordered_units += order_qty
+                ordered_units += q
 
     return {
         "demand": float(np.sum(demand)),
