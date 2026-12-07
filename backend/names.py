@@ -33,6 +33,7 @@ from datetime import date, datetime
 
 import db as dbmod
 import name_matcher            # scripts/, on sys.path via pipeline.py
+import stock_add
 
 MAX_NAME_LENGTH = 200
 
@@ -245,15 +246,16 @@ def awaiting_run_count(c, vocab_path):
 
 def hold_row(c, kind, raw_name, quantity, source_file, *, calendar_date=None,
              count_month=None, transaction_type=None, note=None, entered_by=None,
-             order_type=None):
+             order_type=None, count_mode=None):
     c.execute(dbmod.PENDING_IMPORT_DDL)      # in case startup could not create it
     c.execute("""
         INSERT INTO Pending_Import_Row
             (kind, raw_name, calendar_date, count_month, quantity, transaction_type,
-             note, source_file, held_at, entered_by, order_type)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             note, source_file, held_at, entered_by, order_type, count_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (kind, raw_name, calendar_date, count_month, quantity, transaction_type,
-          note, source_file, datetime.now().isoformat(timespec="seconds"), entered_by, order_type))
+          note, source_file, datetime.now().isoformat(timespec="seconds"), entered_by, order_type,
+          count_mode))
 
 
 def apply_held(c, key, product_id):
@@ -264,7 +266,6 @@ def apply_held(c, key, product_id):
         return applied
     dates = {r["calendar_date"]: r["date_id"]
              for r in dbmod.rows(c, "SELECT date_id, calendar_date FROM Dim_Date")}
-    now = datetime.now().isoformat(timespec="seconds")
     for r in dbmod.rows(c, "SELECT * FROM Pending_Import_Row ORDER BY pending_id"):
         if name_matcher.name_key(r["raw_name"]) != key:
             continue
@@ -280,15 +281,15 @@ def apply_held(c, key, product_id):
                 VALUES (?, ?, ?, 0, 0, ?, ?, ?)
             """, (product_id, dates[r["calendar_date"]], r["quantity"], r["transaction_type"] or "sale",
                   r.get("entered_by"), r.get("order_type")))
-        else:
-            c.execute("""
-                INSERT INTO Inventory_Count (product_id, count_month, quantity, note, counted_by, date_logged,
-                                             seen_through_sale_id)
-                VALUES (?, ?, ?, ?, 'import', ?, ?)
-                ON CONFLICT (product_id, count_month) DO UPDATE SET
-                    quantity = excluded.quantity, note = excluded.note, date_logged = excluded.date_logged,
-                    seen_through_sale_id = excluded.seen_through_sale_id
-            """, (product_id, r["count_month"], r["quantity"], r["note"], now, dbmod.newest_sale_id(c)))
+        elif r.get("count_mode") == stock_add.ADD:
+            # Added to the stock on hand now, like the import it came from
+            # (stock_add.py) - after any tally rows held with it, which then
+            # come off the figure it adds to. Read afresh each time, as tally
+            # rows may sit between two held counts.
+            stock_add.Additions(c, "import").add(product_id, r["quantity"], r["note"])
+        else:                       # a new count, for the month it was imported for
+            stock_add.set_count(c, product_id, r["count_month"], r["quantity"], r["note"], "import",
+                                datetime.now().isoformat(timespec="seconds"))
         c.execute("DELETE FROM Pending_Import_Row WHERE pending_id = ?", (r["pending_id"],))
         applied[r["kind"]] += 1
     return applied

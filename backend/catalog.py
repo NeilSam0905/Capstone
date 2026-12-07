@@ -57,9 +57,11 @@ def load_counted_stock(con):
         return {}
     cols = {r[1] for r in con.execute("PRAGMA table_info(Inventory_Count)")}
     seen_col = "seen_through_sale_id" if "seen_through_sale_id" in cols else "NULL"
+    added_col = "added_balance" if "added_balance" in cols else "NULL"
     out = {}
     for r in rows(con, f"""
-            SELECT product_id, count_month, quantity, date_logged, {seen_col} AS seen
+            SELECT product_id, count_month, quantity, date_logged, {seen_col} AS seen,
+                   {added_col} AS added
               FROM Inventory_Count
              WHERE (product_id, count_month) IN (
                    SELECT product_id, MAX(count_month) FROM Inventory_Count GROUP BY product_id)
@@ -72,6 +74,8 @@ def load_counted_stock(con):
             # that day's sales it already saw; a count standing for the 1st of
             # its month comes before every sale of that day.
             "seen": r["seen"] if typed_that_day else None,
+            # on hand + units added (stock_add.py), not a shelf count
+            "added": bool(r["added"]),
         }
     return out
 
@@ -88,10 +92,17 @@ def count_day(month, logged):
     return f"{month}-01"
 
 
-def units_out_since(con, day_by_pid, seen_by_pid=None):
+def units_out_since(con, day_by_pid, seen_by_pid=None, added=frozenset()):
     """product_id -> units that left the shelf on or after that product's
     count day: every tallied row, whatever its type - sales, and the damaged,
     promo and transfer removals that are not demand but do empty the shelf.
+
+    A product in `added` has units added to its stock (stock_add.py) rather
+    than a shelf count, and its figure already has every sale typed before it
+    taken off. For it, a sale entered in the app comes off exactly when it was
+    typed after the figure (sale_id above `seen_through_sale_id`), whatever
+    day it is dated: Sales Tally always subtracts, and never twice. A
+    workbook-loaded row has no lasting sale_id, so the day rule below stays.
 
     On the count day itself, a sale entered in the app (tally_date_flag = 0)
     whose sale_id is at or below the count's `seen_through_sale_id` was
@@ -106,21 +117,30 @@ def units_out_since(con, day_by_pid, seen_by_pid=None):
     marker, so whether such a sale came before or after the count is unknown -
     counting it makes the estimate lower (an earlier reorder alert), not
     higher (a missed one)."""
-    if not day_by_pid:
+    if not day_by_pid or not con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='Fact_Sales'").fetchone():
         return {}
     seen_by_pid = seen_by_pid or {}
+    by_id = {pid for pid in added if seen_by_pid.get(pid) is not None}
+    lowest_seen = min((seen_by_pid[pid] for pid in by_id), default=None)
     out = defaultdict(float)
     for r in rows(con, """
         SELECT f.product_id, d.calendar_date, f.rowid AS sale_id,
                f.tally_date_flag AS flag, f.quantity_sold AS units
           FROM Fact_Sales f JOIN Dim_Date d ON d.date_id = f.date_id
-         WHERE d.calendar_date >= ?
-    """, (min(day_by_pid.values()),)):
+         WHERE d.calendar_date >= ? OR (? IS NOT NULL AND f.rowid > ?)
+    """, (min(day_by_pid.values()), lowest_seen, lowest_seen)):
         pid = r["product_id"]
         day = day_by_pid.get(pid)
-        if not day or r["calendar_date"] < day:
+        if not day:
             continue
         seen = seen_by_pid.get(pid)
+        if pid in by_id and r["flag"] == 0:
+            if r["sale_id"] > seen:
+                out[pid] += r["units"] or 0
+            continue
+        if r["calendar_date"] < day:
+            continue
         if (r["calendar_date"] == day and seen is not None and r["flag"] == 0
                 and r["sale_id"] <= seen):
             continue
@@ -176,9 +196,9 @@ def load_current_stock(con, name_by_id):
 
     **A staff count is then a running balance:** the count, less every unit
     tallied out since its count day (units_out_since), never below 0. The
-    tally is what moves stock between counts; the next count resets it and
-    catches whatever the tally missed. Deliveries are not added - restocks
-    carry no quantities - so after one, staff enter a recount.
+    tally is what moves stock between counts. Units entered in the
+    Inventory tab are added to the figure (stock_add.py), and sales typed
+    after that come off it; the admin's correction resets it.
 
     A workbook figure is NOT run down. The newest is months old and the
     deliveries since are unknown, so subtracting that long a run of sales
@@ -200,7 +220,8 @@ def load_current_stock(con, name_by_id):
             out[pid] = {**from_csv, "source": "workbook"}
 
     days = {pid: s["day"] for pid, s in out.items() if s["source"] == "counted"}
-    gone = units_out_since(con, days, {pid: out[pid].get("seen") for pid in days})
+    gone = units_out_since(con, days, {pid: out[pid].get("seen") for pid in days},
+                           {pid for pid in days if out[pid].get("added")})
     for pid in days:
         s = out[pid]
         s["counted_qty"] = s["qty"]

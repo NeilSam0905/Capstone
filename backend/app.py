@@ -58,6 +58,7 @@ import validation
 import whatif
 import reorder_settings
 import eoq_savings
+import stock_add
 from forecasting import error_cost, ordering   # repo root; on sys.path via whatif
 import names                  # after pipeline: it needs scripts/ on sys.path
 import order_types            # scripts/order_types.py
@@ -2063,11 +2064,16 @@ def import_inventory_counts():
 
         Item            required, must match a Dim_Product item_name
         Units On Hand   required, whole number >= 0  (aliases: Quantity, Stock)
-        Month           optional, YYYY-MM - falls back to the ?month= form field
+        Month           optional, YYYY-MM - falls back to the ?month= form field;
+                        checked (no future month), but see below
         Note            optional
 
-    Upserts exactly like the single-count form: one count per product per
-    month, a re-import corrects rather than accumulates.
+    The `mode` form field works as in the single-count form (stock_add.py):
+      add     each row's units go onto the item's units on hand, this month.
+              An item listed twice is added twice, and importing the same
+              file again adds it again.
+      count   (the default) each row is a new count for its month, replacing
+              the figure there; a re-import corrects rather than accumulates.
 
     Rows that cannot be used are REPORTED, never silently dropped - the same
     rule step2 follows with Exception_Log. Valid rows are still applied, so a
@@ -2092,6 +2098,9 @@ def import_inventory_counts():
     default_month = (request.form.get("month") or "").strip()
     if default_month and not validation.ISO_MONTH_RE.match(default_month):
         return jsonify({"ok": False, "error": "Month must be YYYY-MM."}), 400
+    mode = (request.form.get("mode") or stock_add.COUNT).strip()
+    if mode not in stock_add.MODES:
+        return jsonify({"ok": False, "error": "Choose add or count."}), 400
 
     saved = _archive_upload(storage)
     today_month = date.today().strftime("%Y-%m")
@@ -2099,7 +2108,7 @@ def import_inventory_counts():
         storage.stream.seek(0)
         report = inventory_report.read_latest_month(storage.stream.read(), today_month)
         if report is not None:
-            return _import_inventory_report(report, storage.filename, saved, today_month)
+            return _import_inventory_report(report, storage.filename, saved, today_month, mode)
 
     storage.stream.seek(0)
     try:
@@ -2109,10 +2118,9 @@ def import_inventory_counts():
 
     c = con()
     products = _product_index(c)
-    imported = updated = 0
+    good = []                                      # (product_id, month, units, note)
     rejected = []
     held = {}                                      # name -> rows held for review
-    now = datetime.now().isoformat(timespec="seconds")
 
     for i, row in enumerate(rows, start=2):        # start=2: row 1 is the header
         item = _pick(row, "Item", "Item Name", "Product", "Canonical Item Name")
@@ -2137,55 +2145,68 @@ def import_inventory_counts():
         if pid is None:
             names.hold_row(c, "inventory", item, qty, storage.filename, count_month=month,
                            note=(str(note).strip() if note else None),
-                           entered_by=auth.current_user())
+                           entered_by=auth.current_user(), count_mode=mode)
             held[item] = held.get(item, 0) + 1
             continue
 
-        if _save_imported_count(c, pid, month, qty, (str(note).strip() if note else None), now):
-            updated += 1
-        else:
-            imported += 1
+        good.append((pid, month, qty, (str(note).strip() if note else None)))
 
+    summary = _save_imported(c, mode, good)
     c.commit()
     return jsonify({
-        "ok": True, "imported": imported, "updated": updated,
+        "ok": True, **summary,
         "rejected": rejected[:50], "rejected_total": len(rejected),
         **_held_summary(held),
         "rows_read": len(rows), "saved_to": saved,
     })
 
 
-def _save_imported_count(c, pid, month, qty, note, now):
-    """Upsert one imported count. Returns True when it replaced one already
-    recorded for that product and month."""
-    existed = dbmod.one(c, """
-        SELECT ic.quantity, p.item_name FROM Inventory_Count ic
-          LEFT JOIN Dim_Product p ON p.product_id = ic.product_id
-         WHERE ic.product_id = ? AND ic.count_month = ?""", (pid, month))
-    if existed and existed["quantity"] != qty:
-        edit_log.record(c, "Stock count (file import)",
-                        joined(existed["item_name"] or f"Item {pid}", month_label(month)),
-                        units(existed["quantity"]), joined(units(qty), note))
-    c.execute("""
-        INSERT INTO Inventory_Count (product_id, count_month, quantity, note, counted_by, date_logged,
-                                     seen_through_sale_id)
-        VALUES (?, ?, ?, ?, 'import', ?, ?)
-        ON CONFLICT (product_id, count_month) DO UPDATE SET
-            quantity = excluded.quantity, note = excluded.note, date_logged = excluded.date_logged,
-            seen_through_sale_id = excluded.seen_through_sale_id
-    """, (pid, month, qty, note, now, dbmod.newest_sale_id(c)))
-    return existed is not None
+def _save_imported(c, mode, rows):
+    """Save an import's usable rows [(product_id, month, units, note)].
+
+    add:   every unit goes onto the stock on hand this month, whatever month
+           the file is for -> {mode, month (this one), imported (items added
+           to), updated: 0, units_added}.
+    count: each row is a new count for its month, replacing the figure there
+           -> {mode, imported (new), updated (replaced)}. Replacing a count
+           with a different figure is written to the edit log."""
+    if mode == stock_add.ADD:
+        adds = stock_add.Additions(c, "import")
+        added = {}
+        for pid, _month, qty, note in rows:
+            adds.add(pid, qty, note)
+            added[pid] = added.get(pid, 0) + qty
+        return {"mode": mode, "month": adds.month, "imported": len(added), "updated": 0,
+                "units_added": sum(added.values())}
+
+    now = datetime.now().isoformat(timespec="seconds")
+    imported = updated = 0
+    for pid, month, qty, note in rows:
+        previous = stock_add.set_count(c, pid, month, qty, note, "import", now)
+        if previous and not previous["added_balance"] and previous["quantity"] != qty:
+            item = dbmod.one(c, "SELECT item_name FROM Dim_Product WHERE product_id = ?", (pid,))
+            edit_log.record(c, "Stock count (file import)",
+                            joined(item["item_name"] if item else f"Item {pid}", month_label(month)),
+                            units(previous["quantity"]), joined(units(qty), note))
+        if previous:
+            updated += 1
+        else:
+            imported += 1
+    return {"mode": mode, "imported": imported, "updated": updated}
 
 
-def _import_inventory_report(report, filename, saved, today_month):
+def _import_inventory_report(report, filename, saved, today_month, mode=stock_add.COUNT):
     """Load the store's inventory report: its latest month with counts, one
-    count per item (inventory_report.item_totals), into Inventory_Count for
-    that month. Later months laid out but not filled in yet are passed over.
+    total per item (inventory_report.item_totals). Later months laid out but
+    not filled in yet are passed over. `report_month` says which of the
+    report's months was read. As `mode` says (_save_imported), each total is
+    either added to the item's units on hand this month, or a new count for
+    the report's month.
 
     An item whose rows all read "N/A" or blank has no figure that month; it
-    is listed under `no_count` and its count is left as it was, rather than
-    recorded as zero, which would claim the store is out of it. Unknown
-    names are held exactly as in a plain import, with the item's total."""
+    is listed under `no_count` and left as it was, rather than recorded as
+    zero. Unknown names are held exactly as in a plain import, with the
+    item's total."""
     month = report["month"]
     if month is None:
         return jsonify({"ok": False, "saved_to": saved, "error":
@@ -2195,8 +2216,6 @@ def _import_inventory_report(report, filename, saved, today_month):
     c = con()
     products = _product_index(c)
     totals = inventory_report.item_totals(report["rows"])
-    now = datetime.now().isoformat(timespec="seconds")
-    imported = updated = 0
     counts = {}                                    # product_id -> units, items sharing an id added
     rejected, no_count, held = [], [], {}
 
@@ -2209,21 +2228,16 @@ def _import_inventory_report(report, filename, saved, today_month):
         pid = _lookup(products, item)
         if pid is None:
             names.hold_row(c, "inventory", item, int(qty), filename, count_month=month,
-                           entered_by=auth.current_user())
+                           entered_by=auth.current_user(), count_mode=mode)
             held[item] = 1
             continue
         counts[pid] = counts.get(pid, 0) + int(qty)
 
-    for pid, qty in counts.items():
-        if _save_imported_count(c, pid, month, qty, None, now):
-            updated += 1
-        else:
-            imported += 1
-
+    summary = _save_imported(c, mode, [(pid, month, qty, None) for pid, qty in counts.items()])
     c.commit()
     return jsonify({
-        "ok": True, "source": "inventory_report", "month": month, "sheets": report["sheets"],
-        "imported": imported, "updated": updated,
+        "ok": True, "source": "inventory_report", "month": month, "report_month": month,
+        "sheets": report["sheets"], **summary,
         "rejected": rejected[:50], "rejected_total": len(rejected),
         "no_count": no_count[:50], "no_count_total": len(no_count),
         **_held_summary(held),
@@ -2238,65 +2252,71 @@ def _held_summary(held):
 
 @app.post("/api/inventory")
 def add_inventory_count():
-    """Record (or correct) one product's stock count for one month.
+    """Enter units for one product, one of two ways (stock_add.py):
 
-    Upsert, not append: `Inventory_Count` is UNIQUE on (product_id,
-    count_month), and a recount replaces the earlier figure rather than
-    adding to it. The response says which of the two happened so the
-    interface can tell the user it overwrote something."""
+    - `mode: "add"` ADDS them to the units on hand now, saved as this month's
+      figure; sales typed after it come off it. 2 on hand, 5 entered -> 7. A
+      new record, free to anyone, like a tally entry. `count_month` is checked
+      but the units always go onto this month's stock.
+    - `mode: "count"` (the default) is a NEW COUNT: the units become the
+      figure for `count_month`, replacing what was there. 2 on hand, 5
+      counted -> 5. Free, except that changing a count already recorded for
+      that month to a different figure is an edit and asks for the admin; a
+      month's figure made only by additions is not a count, so a stock-take
+      over it is free.
+
+    A correction from Current Inventory ({"correction": true}) is a new count
+    that is always an edit: it changes the on-hand figure the store already
+    has on record (an earlier count or the workbook), and the interface sends
+    it only when the figure differs from that one."""
     payload = request.get_json(silent=True) or {}
     c = con()
     errors = validation.validate_inventory_count(c, payload)
+    mode = payload.get("mode") or stock_add.COUNT
+    if mode not in stock_add.MODES:
+        errors["mode"] = "Choose add or count."
     if errors:
         return jsonify({"ok": False, "errors": errors}), 400
 
     product_id = int(payload["product_id"])
-    count_month = payload["count_month"]
     quantity = int(float(payload["quantity"]))
     note = (payload.get("note") or "").strip() or None
+    product = dbmod.one(c, "SELECT item_name FROM Dim_Product WHERE product_id = ?", (product_id,))
+    correction = payload.get("correction") is True
 
-    previous = dbmod.one(c, """
-        SELECT quantity FROM Inventory_Count WHERE product_id = ? AND count_month = ?
-    """, (product_id, count_month))
-    # A first count is a new record; replacing a different figure is an edit.
-    # A correction from Current Inventory ({"correction": true}) is an edit
-    # even as the month's first count: it changes the on-hand figure the store
-    # already has on record (an earlier count or the workbook), and the
-    # interface sends it only when the figure differs from that one.
-    is_edit = payload.get("correction") is True or bool(previous and previous["quantity"] != quantity)
-    if payload.get("correction") is True:
+    if mode == stock_add.ADD and not correction:
+        adds = stock_add.Additions(c, auth.current_user())
+        before, after = adds.add(product_id, quantity, note)
+        c.commit()
+        return jsonify({
+            "ok": True, "mode": mode, "added": quantity, "before": before, "after": after,
+            "count": {"product_id": product_id, "item_name": product["item_name"],
+                      "count_month": adds.month, "quantity": after, "note": note},
+        })
+
+    count_month = payload["count_month"]
+    previous = dbmod.one(c, "SELECT * FROM Inventory_Count WHERE product_id = ? AND count_month = ?",
+                         (product_id, count_month))
+    changes_a_count = bool(previous and not previous.get("added_balance")
+                           and previous["quantity"] != quantity)
+    if correction:
         gate = _needs_admin("Correcting the units on hand")
-        if gate:
-            return gate
-    elif is_edit:
+    elif changes_a_count:
         gate = _needs_admin("Changing a recorded stock count")
-        if gate:
-            return gate
-
-    if is_edit:
-        item = dbmod.one(c, "SELECT item_name FROM Dim_Product WHERE product_id = ?", (product_id,))
-        edit_log.record(c, "Units on hand" if payload.get("correction") is True else "Stock count",
-                        joined(item["item_name"] if item else f"Item {product_id}", month_label(count_month)),
+    else:
+        gate = None
+    if gate:
+        return gate
+    if correction or changes_a_count:
+        edit_log.record(c, "Units on hand" if correction else "Stock count",
+                        joined(product["item_name"] if product else f"Item {product_id}", month_label(count_month)),
                         units(previous["quantity"]) if previous else "No count this month",
                         joined(units(quantity), note))
-
-    c.execute("""
-        INSERT INTO Inventory_Count (product_id, count_month, quantity, note, counted_by, date_logged,
-                                     seen_through_sale_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (product_id, count_month) DO UPDATE SET
-            quantity = excluded.quantity,
-            note = excluded.note,
-            counted_by = excluded.counted_by,
-            date_logged = excluded.date_logged,
-            seen_through_sale_id = excluded.seen_through_sale_id
-    """, (product_id, count_month, quantity, note, auth.current_user(),
-          datetime.now().isoformat(timespec="seconds"), dbmod.newest_sale_id(c)))
+    stock_add.set_count(c, product_id, count_month, quantity, note, auth.current_user(),
+                        datetime.now().isoformat(timespec="seconds"))
     c.commit()
-
-    product = dbmod.one(c, "SELECT item_name FROM Dim_Product WHERE product_id = ?", (product_id,))
     return jsonify({
-        "ok": True,
+        "ok": True, "mode": stock_add.COUNT,
         "replaced": previous["quantity"] if previous else None,
         "count": {
             "product_id": product_id,

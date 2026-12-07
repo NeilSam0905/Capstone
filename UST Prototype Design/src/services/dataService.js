@@ -603,16 +603,18 @@ export const resetLocalState = () => {};
  *  -> { month, counts:[...], total_units, workbook_month, latest_month }. */
 export const getInventoryCounts = month => get(`/inventory?month=${encodeURIComponent(month)}`);
 
-/** Record (or correct) one product's units on hand for a month. Upsert:
- *  re-submitting the same product+month replaces the figure rather than adding
- *  to it, and the response's `replaced` says what the previous value was.
- *  Zero is a legitimate count — it means the store is out of that item. */
-export const saveInventoryCount = ({ product_id, count_month, quantity, note }) =>
-  post('/inventory', { product_id, count_month, quantity, note });
+/** Enter units for one product (backend/stock_add.py), `mode`:
+ *  'add'   adds them to its units on hand now, saved as this month's figure
+ *          -> { ok, mode, added, before, after, count:{ item_name, count_month, quantity } };
+ *  'count' a new count: they become the figure for `count_month`, replacing
+ *          it -> { ok, mode, replaced (the old figure, or null), count }.
+ *          Changing a recorded count asks for the admin's password. */
+export const saveInventoryCount = ({ product_id, count_month, quantity, note, mode }) =>
+  post('/inventory', { product_id, count_month, quantity, note, mode });
 
-/** Correct the units on hand from Current Inventory. Saved as this month's
- *  count like any other, but always an edit of the figure on record, so
- *  anyone but the admin is asked for the admin's password. */
+/** Correct the units on hand from Current Inventory. Unlike an addition it
+ *  sets the figure exactly, and it is always an edit of the figure on record,
+ *  so anyone but the admin is asked for the admin's password. */
 export const correctOnHand = ({ product_id, count_month, quantity, note }) =>
   post('/inventory', { product_id, count_month, quantity, note, correction: true });
 
@@ -695,12 +697,15 @@ async function upload(path, file, fields = {}) {
   return out;
 }
 
-/** `month` applies to a plain Item / Units On Hand sheet. The store's own
- *  inventory report is loaded into its latest month with counts instead, and
- *  the response says which: { source:'inventory_report', month, sheets,
- *  no_count:[item], no_count_total, ... }. */
-export const importInventoryCounts = (file, month) =>
-  upload('/inventory/import', file, { month });
+/** `mode` 'add': every item's units in the file are added to its stock on
+ *  hand this month -> { mode, month (this one), imported (items), units_added }.
+ *  `mode` 'count': each row is a new count for its month, replacing the
+ *  figure -> { mode, imported (new), updated (replaced) }. `month` is the
+ *  month for a plain sheet's rows without one. The store's own inventory
+ *  report is read from its latest month with counts: { source:
+ *  'inventory_report', report_month, sheets, no_count:[item], no_count_total }. */
+export const importInventoryCounts = (file, month, mode) =>
+  upload('/inventory/import', file, { month, mode });
 
 /** Either import also returns `held` / `held_names`: rows whose item name the
  *  vocabulary does not know. They are not rejected; they wait under Names to

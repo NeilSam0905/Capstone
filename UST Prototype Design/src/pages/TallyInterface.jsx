@@ -161,17 +161,21 @@ function ImportResult({ result }) {
       </div>
     );
   }
-  const { imported = 0, updated = 0, rejected = [], rejected_total = 0, rows_read = 0,
+  const { imported = 0, updated = 0, units_added: unitsAdded, rejected = [], rejected_total = 0, rows_read = 0,
           held = 0, held_names: heldNames = [], no_count: noCount = [], no_count_total = 0 } = result;
   const clean = rejected_total === 0;
   return (
     <div className={`notice notice--${clean ? 'ok' : 'warn'}`} style={{ marginTop: 12 }}>
       <b>{clean ? 'Imported' : 'Imported with problems'}</b>
-      {/* The inventory report goes into its latest month with counts, which
-          is not necessarily the month the card was set to. */}
-      {result.month && <> into <b>{longMonth(result.month)}</b></>}:{' '}
-      {num(rows_read)} row{rows_read === 1 ? '' : 's'} read · {num(imported)} added
-      {updated > 0 && <> · {num(updated)} updated</>}
+      {/* Added to stock: this month, whatever month the file is for. A new
+          count: into the file's month (the inventory report's latest month
+          with counts). The report says which of its months was read. */}
+      {result.report_month && <> from <b>{longMonth(result.report_month)}</b></>}
+      {result.mode === 'count' && result.month && <> into <b>{longMonth(result.month)}</b></>}:{' '}
+      {num(rows_read)} row{rows_read === 1 ? '' : 's'} read · {num(imported)}
+      {result.mode === 'add'
+        ? <> item{imported === 1 ? '' : 's'} added to stock ({num(unitsAdded ?? 0)} units)</>
+        : <> new count{imported === 1 ? '' : 's'}{updated > 0 && <> · {num(updated)} replaced</>}</>}
       {held > 0 && <> · <b>{num(held)} waiting</b></>}
       {rejected_total > 0 && <> · <b>{num(rejected_total)} rejected</b></>}
       {result.saved_to && (
@@ -965,12 +969,23 @@ const thisMonth = () => new Date().toISOString().slice(0, 7);
  *  the Stock Status and Reorder screens start showing a real on-hand figure
  *  for items the workbook never covered.
  *
- *  A count is per product per month and REPLACES any earlier figure for that
- *  pair — a recount corrects a count, it does not add to one. The card says so
- *  when it overwrites something rather than silently changing a number.
+ *  Two buttons, two meanings (backend/stock_add.py):
+ *  - Add to Stock ADDS the units to the item's units on hand (a delivery):
+ *    2 on hand, 5 entered → 7, saved as this month's figure whatever month
+ *    is shown. Sales typed after that come off it.
+ *  - Save as New Count REPLACES the figure for the month shown (a
+ *    stock-take): 2 on hand, 5 counted → 5. Changing a count already recorded
+ *    that month to a different figure asks for the admin; a figure made only
+ *    by additions does not.
+ *  An import does the one picked beside its button.
  *
  *  Zero is a valid, and important, count: it is the store recording that it is
  *  out of an item. */
+const IMPORT_MODES = [
+  { value: 'add', label: 'Add to stock', title: 'Each item\'s units in the file are added to what is on hand (a delivery)' },
+  { value: 'count', label: 'New count', title: 'Each item\'s units in the file become its figure on hand (a stock-take)' },
+];
+
 function MonthlyInventoryCount({ products, onSaved }) {
   const [month, setMonth] = useState(thisMonth());
   const [form, setForm] = useState({ product_id: '', quantity: '', note: '' });
@@ -980,6 +995,7 @@ function MonthlyInventoryCount({ products, onSaved }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [stockOpen, setStockOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [importMode, setImportMode] = useState('add');
 
   const { data, loading } = useData(() => getInventoryCounts(month), [month, reloadKey], null);
   const counts = data?.counts ?? [];
@@ -1001,11 +1017,14 @@ function MonthlyInventoryCount({ products, onSaved }) {
     if (!stillVisible) setForm(f => ({ ...f, product_id: '' }));
   }
 
-  async function submit() {
-    const result = await saveInventoryCount({ ...form, count_month: month });
+  async function submit(mode) {
+    const result = await saveInventoryCount({
+      ...form, mode, count_month: mode === 'add' ? thisMonth() : month,
+    });
     if (!result.ok) { setErrors(result.errors || { quantity: result.error }); setSaved(null); return; }
     setErrors({});
     setSaved(result);
+    setMonth(result.count.count_month);             // show the month it went into
     setForm({ product_id: '', quantity: '', note: '' });
     setReloadKey(k => k + 1);
     onSaved?.();
@@ -1022,7 +1041,7 @@ function MonthlyInventoryCount({ products, onSaved }) {
     { key: 'item_name', label: 'Item', strong: true, truncate: true, width: '38%' },
     { key: 'supplier_name', label: 'Supplier', truncate: true, width: '26%' },
     { key: 'quantity', label: 'On hand', num: true, strong: true, width: '12%' },
-    { key: 'date_logged', label: 'Counted', width: '16%', render: usDateTime },
+    { key: 'date_logged', label: 'Saved', width: '16%', render: usDateTime },
     {
       key: 'count_id', label: '', width: '8%',
       render: id => (
@@ -1040,7 +1059,7 @@ function MonthlyInventoryCount({ products, onSaved }) {
         <CardTitle icon="db"
                    sub={(data?.latest_month || data?.workbook_month)
                      ? `Latest inventory data: ${longMonth(data.latest_month || data.workbook_month)}`
-                     : 'Units on hand, counted once a month.'}>
+                     : 'Units added to the stock on hand.'}>
           Monthly Inventory Count
         </CardTitle>
         {/* The three actions sit together on one row; their hints live on
@@ -1053,17 +1072,31 @@ function MonthlyInventoryCount({ products, onSaved }) {
           <button className="btn btn--ghost btn--sm" onClick={() => setAddOpen(v => !v)}>
             <Icon name="calPlus" size={13} /> Add New Item
           </button>
+          {/* What the import does, as two joined options rather than a
+              dropdown, so both choices are on screen before the file is. */}
+          <span className="import-mode" role="group" aria-label="Import as">
+            <span className="import-mode__k">Import as</span>
+            {IMPORT_MODES.map(m => (
+              <button key={m.value} type="button" aria-pressed={importMode === m.value}
+                      className={'import-mode__opt' + (importMode === m.value ? ' is-on' : '')}
+                      title={m.title} onClick={() => setImportMode(m.value)}>
+                {m.label}
+              </button>
+            ))}
+          </span>
           <ImportButton
-            onImport={file => importInventoryCounts(file, month)}
+            onImport={file => importInventoryCounts(file, month, importMode)}
             onDone={res => {
-              // Show the month the file went into: for the inventory report
-              // that is its latest month with counts, not the one picked here.
+              // Show the month the units went into: this month for an
+              // addition, the file's month for a new count.
               if (res?.ok && res.month) setMonth(res.month);
               setReloadKey(k => k + 1);
               onSaved?.();
             }}
-            title={`The store's inventory report goes into its latest month with counts; `
-                   + `a sheet with Item · Units On Hand goes into ${longMonth(month)}`}
+            title={importMode === 'add'
+              ? 'Each item\'s units in the file are added to its stock on hand this month'
+              : 'Each item\'s units in the file replace its figure: the store\'s inventory report '
+                + `for its latest month with counts, a sheet with Item · Units On Hand for ${longMonth(month)}`}
           />
         </span>
       </div>
@@ -1081,7 +1114,8 @@ function MonthlyInventoryCount({ products, onSaved }) {
       />
 
       <div className="form-grid">
-        <Field label="Count Month" error={errors.count_month}>
+        <Field label="Count Month" error={errors.count_month}
+               hint="For a new count. Add to Stock always goes into this month.">
           <input type="month" value={month} max={thisMonth()}
                  className={errors.count_month ? 'is-err' : ''}
                  onChange={e => { setMonth(e.target.value); setSaved(null); }} />
@@ -1097,8 +1131,8 @@ function MonthlyInventoryCount({ products, onSaved }) {
                       onChange={v => set('product_id', v)} />
         </Field>
 
-        <Field label="Units on Hand" error={errors.quantity}>
-          <input type="number" min="0" step="1" value={form.quantity} placeholder="Enter Units Counted"
+        <Field label="Units" error={errors.quantity}>
+          <input type="number" min="0" step="1" value={form.quantity} placeholder="Enter Units"
                  className={errors.quantity ? 'is-err' : ''}
                  onChange={e => set('quantity', e.target.value)} />
         </Field>
@@ -1112,14 +1146,23 @@ function MonthlyInventoryCount({ products, onSaved }) {
       </div>
 
       <div className="btn-row form-actions">
-        <button className="btn btn--ink" onClick={submit}><Icon name="check" size={15} /> Save Count</button>
+        <button className="btn btn--ink" onClick={() => submit('add')}
+                title="Adds these units to what is on hand: 2 on hand + 5 = 7">
+          <Icon name="box" size={15} /> Add to Stock
+        </button>
+        <button className="btn btn--ghost" onClick={() => submit('count')}
+                title="These units become the figure on hand: 2 on hand, 5 counted = 5">
+          <Icon name="check" size={15} /> Save as New Count
+        </button>
         {saved && (
           <span className="ok-text" style={{ fontSize: 12.5 }}>
             <Icon name="check" size={14} />
-            {saved.replaced != null
-              ? `Updated ${saved.count.item_name}: ${num(saved.replaced)} → ${num(saved.count.quantity)} units`
-              : `Recorded ${num(saved.count.quantity)} × ${saved.count.item_name}`}
-            {' '}for {longMonth(saved.count.count_month)}
+            {saved.mode === 'add'
+              ? <>Added {num(saved.added)} × {saved.count.item_name}: {num(saved.before)} → {num(saved.after)} on hand</>
+              : <>{saved.replaced != null
+                  ? `New count for ${saved.count.item_name}: ${num(saved.replaced)} → ${num(saved.count.quantity)} units`
+                  : `Counted ${num(saved.count.quantity)} × ${saved.count.item_name}`}
+                {' '}for {longMonth(saved.count.count_month)}</>}
           </span>
         )}
       </div>

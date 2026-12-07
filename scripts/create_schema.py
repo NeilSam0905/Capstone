@@ -253,9 +253,9 @@ CREATE TABLE IF NOT EXISTS Result_Prescriptive (
 # ----- OPERATIONAL TABLE: Inventory_Count --------------------------
 # Staff-entered monthly stock counts, written from the Digital Tallying
 # Interface's "Monthly Inventory Count" card. One row per product per
-# month; re-submitting the same pair overwrites it (see the UNIQUE
-# constraint below), because a recount corrects a count, it does not add
-# to it.
+# month. Units entered there are ADDED to the item's units on hand
+# (backend/stock_add.py): the row holds on hand + units added, marked
+# added_balance = 1. Only the admin's correction sets the figure exactly.
 #
 # This does NOT reintroduce Dim_Inventory. §3.2 omits that deliberately -
 # stock on a given DAY stays derived (beginning stock minus cumulative
@@ -279,6 +279,7 @@ CREATE TABLE IF NOT EXISTS Inventory_Count (
     counted_by    TEXT,
     date_logged   TEXT,
     seen_through_sale_id INTEGER,     -- newest Fact_Sales.sale_id when saved (catalog.units_out_since)
+    added_balance INTEGER,            -- 1: on hand + units added (backend/stock_add.py), not a shelf count
     UNIQUE (product_id, count_month),
     FOREIGN KEY (product_id) REFERENCES Dim_Product (product_id)
 );

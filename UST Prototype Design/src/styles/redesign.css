@@ -2984,6 +2984,26 @@ p, .hint, .advisory__desc, .advisory__basis, .hero__sub, .kpi__sub, .pending__bo
 .misses__cmp { flex: 1 1 260px; margin: 0; font-size: 13px; color: var(--text-2); }
 .misses__cmp b { color: var(--text); }
 
+/* Monthly Inventory Count: what an import does, beside its button. Two
+   joined options in a tray, the picked one raised; the same height as the
+   btn--sm buttons it sits with. */
+.import-mode {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg);
+}
+.import-mode__k {
+  padding: 0 6px 0 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--muted); white-space: nowrap;
+}
+.import-mode__opt {
+  padding: 5px 10px; border: 1px solid transparent; border-radius: var(--r-xs); background: none;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; cursor: pointer;
+  transition: background-color .12s, color .12s, border-color .12s;
+}
+.import-mode__opt:hover { color: var(--text); }
+.import-mode__opt.is-on { background: var(--card); color: var(--text); border-color: var(--line); box-shadow: var(--shadow); }
+.import-mode__opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* If the Next 30 Days Is Missed: its (i). The two miss rates side by side,
    low in the risk colour and high in the stock colour, then how each is
    priced, then the caveat set apart at the foot. */

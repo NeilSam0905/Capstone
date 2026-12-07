@@ -110,7 +110,8 @@ PENDING_IMPORT_DDL = """CREATE TABLE IF NOT EXISTS Pending_Import_Row (
     source_file       TEXT,
     held_at           TEXT,
     entered_by        TEXT,               -- who imported it; carried into Fact_Sales
-    order_type        TEXT                -- tally rows: walk_in / bulk / pre_order
+    order_type        TEXT,               -- tally rows: walk_in / bulk / pre_order
+    count_mode        TEXT                -- inventory rows: 'add' | 'count' (NULL = count)
 )"""
 
 # App_User: the accounts that can sign in to the API (backend/auth.py).
@@ -234,6 +235,13 @@ _COLUMNS = (
     # app-entered sales at or below it were already off the shelf at the count
     # (catalog.units_out_since, QA-040)
     ("Inventory_Count", "seen_through_sale_id", "INTEGER"),
+    # 1 = the row is units on hand plus units added (backend/stock_add.py),
+    # not a shelf count: every sale typed after it comes off, whatever its
+    # date (catalog.units_out_since)
+    ("Inventory_Count", "added_balance", "INTEGER"),
+    # how a held inventory row was imported: 'add' to the stock, or a new
+    # 'count' that replaces it (NULL = count, as before)
+    ("Pending_Import_Row", "count_mode", "TEXT"),
 )
 
 

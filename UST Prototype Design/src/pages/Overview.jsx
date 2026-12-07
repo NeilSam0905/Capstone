@@ -711,7 +711,7 @@ function StoppedModal({ open, onClose, items, minUnits, prevName, curName, alert
         </button>
         {recount && (
           <button className="btn btn--ghost btn--sm" onClick={() => { onClose(); recount(); }}>
-            Count them in the Tally Interface <Icon name="arrow" size={12} />
+            Check them in the Tally Interface <Icon name="arrow" size={12} />
           </button>
         )}
       </div>
@@ -1122,7 +1122,9 @@ function OrderFirst({ due, showSupplier, setPage, latestCount, recount, onHistor
         Most urgent first. Click an item for its sales history.
         {recount && rows.length > 0 && (
           <> Stock wrong?{' '}
-            <button type="button" className="linkish" onClick={recount}>Recount it</button>.</>
+            {/* Units entered on the Inventory tab add to the stock; a wrong
+                figure is set right with Check current inventory there. */}
+            <button type="button" className="linkish" onClick={recount}>Correct it</button>.</>
         )}
       </div>
     </div>
