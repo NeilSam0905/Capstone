@@ -57,6 +57,7 @@ import summary_report
 import validation
 import whatif
 import reorder_settings
+from forecasting import error_cost   # repo root; on sys.path via whatif
 import names                  # after pipeline: it needs scripts/ on sys.path
 import order_types            # scripts/order_types.py
 import calendar_extent        # scripts/calendar_extent.py
@@ -4757,6 +4758,44 @@ def get_forecast_models():
         }
         for scope, opts in forecast_models.OPTIONS.items()
     })
+
+
+@app.get("/api/forecast/error-cost")
+def get_forecast_error_cost():
+    """What the next 30 days' forecast could miss, in pesos, for one category
+    (?scope=category&key=<name>) or Fast item (?scope=item&key=<product_id>)
+    (panel comment J, forecasting/error_cost.py::outlook): the recommended
+    forecast's total for the next 30 days, and the units short and extra it
+    would carry if it misses the way it did over its own last checks - at the
+    item's price, or the category's average price. Potential, not measured:
+    safety stock covers part of a shortfall. The 12-month totals for the paper
+    are scripts/forecast_error_cost.py's."""
+    scope = request.args.get("scope") or ""
+    key = (request.args.get("key") or "").strip()
+    if scope not in (forecast_models.ITEM, forecast_models.CATEGORY) or not key:
+        return jsonify({"ok": False, "error": "Give scope (item or category) and key."}), 400
+    c = con()
+    tables = _table_names(c)
+    if scope == forecast_models.ITEM:
+        if not key.isdigit() or "Result_Forecast" not in tables:
+            return jsonify({"ok": True, "available": False})
+        row = dbmod.one(c, """SELECT SUM(yhat) AS units, MIN(forecast_date) AS start,
+                                     MAX(forecast_date) AS end FROM Result_Forecast
+                               WHERE product_id = ? AND model_type IS NOT 'policy_rate'""", (int(key),))
+    else:
+        if "Result_Category_Forecast" not in tables:
+            return jsonify({"ok": True, "available": False})
+        row = dbmod.one(c, """SELECT SUM(yhat) AS units, MIN(forecast_date) AS start,
+                                     MAX(forecast_date) AS end FROM Result_Category_Forecast
+                               WHERE forecast_category = ?""", (key,))
+    model = forecast_models.DEFAULTS[scope]
+    out = error_cost.outlook(c, scope, key, model, row["units"] if row else None)
+    if out is None:
+        return jsonify({"ok": True, "available": False})
+    return jsonify({"ok": True, "available": True, "scope": scope, "key": key,
+                    "model": model, "model_label": forecast_models.label(scope, model),
+                    "forecast_units": row["units"], "start_date": row["start"], "end_date": row["end"],
+                    "holding_rate": error_cost.HOLDING_RATE, **out})
 
 
 def require_database():

@@ -36,6 +36,7 @@
   --crit:  #C1452F;  --crit-bg:  #FBE9E5;  --crit-line:  #EFC4BB;
   --info:  #2C5E8A;  --info-bg:  #E8F0F7;  --info-line:  #C3D8EC;
   --hvl:   #6B4FB0;  --hvl-bg:   #EFEAF8;  --hvl-line:   #D3C6EE;
+  --holiday: #B8327A;      /* Event/Holiday marks on the forecast chart: apart from the gold line and the other marks */
 
   /* Geometry */
   --r:    12px;   /* card radius */
@@ -2513,6 +2514,8 @@ button.advisory__head:focus-visible { outline: 2px solid var(--accent); outline-
 .fcard__head { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fcard__model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fcard__side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.fcard__window { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.fcard__window b { color: var(--text); }
 .fcard__updating { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-deep); font-weight: 600; }
 /* With a label: a solid gold pill, like the brand buttons, so a tip that
    stands in for a whole section is easy to spot. */
@@ -2964,3 +2967,38 @@ p, .hint, .advisory__desc, .advisory__basis, .hero__sub, .kpi__sub, .pending__bo
 /* An entry's type in the tally tables: "Sale (Walk-In)", "Damaged", in the
    case it is written, not the tags' usual capitals. */
 .tag--type { text-transform: none; letter-spacing: 0; font-size: 11px; }
+
+/* Demand Forecast: Forecast Misses, Last 12 Months (panel comment J). */
+.misses { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 32px; }
+.misses__fig { display: flex; flex-direction: column; gap: 2px; }
+.misses__k { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); font-weight: 700; }
+.misses__fig b { font-size: 22px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.misses__sub { font-size: 12px; color: var(--text-2); }
+.misses__cmp { flex: 1 1 260px; margin: 0; font-size: 13px; color: var(--text-2); }
+.misses__cmp b { color: var(--text); }
+
+/* If the Next 30 Days Is Missed: its (i). The two miss rates side by side,
+   low in the risk colour and high in the stock colour, then how each is
+   priced, then the caveat set apart at the foot. */
+.infotip__pop p.misstip__lead { margin: 0 0 8px; font-size: 12.5px; color: var(--text-2); }
+.misstip__stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.misstip__stat {
+  display: flex; flex-direction: column; gap: 1px; padding: 8px 10px;
+  border: 1px solid var(--line); border-left-width: 3px; border-radius: var(--r-xs); background: var(--bg);
+}
+.misstip__stat--low  { border-left-color: var(--crit); }
+.misstip__stat--high { border-left-color: var(--info); }
+.misstip__k { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.misstip__stat--low .misstip__k  { color: var(--crit); }
+.misstip__stat--high .misstip__k { color: var(--info); }
+.misstip__stat b { font-size: 20px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.misstip__sub { font-size: 11.5px; color: var(--text-2); }
+.misstip__rules {
+  display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 12px;
+  font-size: 12.5px; line-height: 1.45;
+}
+.misstip__rules dt { font-weight: 700; color: var(--text); white-space: nowrap; }
+.misstip__rules dd { margin: 0; color: var(--text-2); }
+.infotip__pop p.misstip__foot {
+  margin: 0; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--muted);
+}

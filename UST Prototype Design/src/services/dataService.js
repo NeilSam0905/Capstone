@@ -399,6 +399,11 @@ export const getProductForecast = (productId, model) =>
  *  category: { ...same } }. `made` is when Run Forecast last made that
  *  model's forecast, or null if it never has. */
 export const getForecastModels = () => get('/forecast/models');
+/** What the next 30 days' forecast for one category or Fast item could miss,
+ *  in pesos, if it misses the way it has over its last 12 checks (panel
+ *  comment J; backend forecasting/error_cost.py). `scope` 'category' or
+ *  'item', `key` the category name or product id. Potential, not measured. */
+export const getForecastErrorCost = (scope, key) => get(`/forecast/error-cost${qs({ scope, key })}`);
 
 // Category-level forecast, from step4c_category_forecast.py: the category's
 // sales are added up first and THAT total is forecast, so it covers every item

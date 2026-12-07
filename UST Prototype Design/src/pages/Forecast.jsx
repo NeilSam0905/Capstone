@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import {
   getProducts, getForecast, getProductForecast, getProductHistory,
   getCategoryForecast, getCategoryForecasts, getOverviewPerformance,
-  getForecastModels,
+  getForecastModels, getForecastErrorCost,
 } from '../services/dataService';
 import useData from '../hooks/useData';
 import Pending, { Loading } from '../components/Pending';
@@ -224,7 +224,101 @@ export default function Forecast({ filters, setPage }) {
         : <CategoryForecastPanel category={activeCategory} onPickItem={pickItem} setPage={setPage}
                                  model={categoryModel} onModel={showModel('category')} />}
 
+      <ForecastMisses scope={product ? 'item' : 'category'} seriesKey={product ? product.product_id : activeCategory} />
+
       <DailySales filters={filters} />
+    </div>
+  );
+}
+
+/**
+ * If the Next 30 Days Is Missed (panel comment J): what the recommended
+ * forecast for the category or item on screen could cost over the next 30
+ * days if it misses the way it has over its own last 12 monthly checks -
+ * sales at risk if it is too low, money tied up in extra stock if too high.
+ * Potential losses only; the (i) says why.
+ */
+function ForecastMisses({ scope, seriesKey }) {
+  const { data } = useData(() => getForecastErrorCost(scope, seriesKey), [scope, seriesKey], null,
+    { key: `forecast:error-cost:${scope}|${seriesKey}` });
+  // forecast_units: a backend still running the earlier (store-wide) version
+  // of this endpoint answers without it, and the card has nothing to show.
+  if (!data?.available || data.forecast_units == null) return null;
+  const d = data;
+  const pct = r => `${Math.round(r * 100)}%`;
+  const unpriced = d.unpriced_items ?? [];
+  return (
+    <div className="card card__pad">
+      <div className="card-h">
+        <span className="section-h" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          If the Next 30 Days Is Missed
+          <InfoTip label="How a missed forecast is counted in pesos" width={420}>
+            <div className="infotip__h">What a miss could cost</div>
+            <p className="misstip__lead">How this forecast did over its last {num(d.checks)} monthly checks:</p>
+            <div className="misstip__stats">
+              <div className="misstip__stat misstip__stat--low">
+                <span className="misstip__k">Too low</span>
+                <b>{pct(d.under_rate)}</b>
+                <span className="misstip__sub">short on average · {num(d.months_low)} of {num(d.checks)} months</span>
+              </div>
+              <div className="misstip__stat misstip__stat--high">
+                <span className="misstip__k">Too high</span>
+                <b>{pct(d.over_rate)}</b>
+                <span className="misstip__sub">over on average · {num(d.months_high)} of {num(d.checks)} months</span>
+              </div>
+            </div>
+            <p className="misstip__lead">
+              The same shares are applied to the next 30 days&rsquo; forecast of{' '}
+              <b>{num(roundNice(d.forecast_units))} units</b>, then priced:
+            </p>
+            <dl className="misstip__rules">
+              <dt>Sales at risk</dt>
+              <dd>units short × {scope === 'item' ? 'the item’s price' : 'the category’s average price'}</dd>
+              <dt>Extra stock</dt>
+              <dd>
+                extra units × price, plus about {Math.round((d.holding_rate ?? 0.25) * 100)}% a year to keep it
+              </dd>
+            </dl>
+            <p className="misstip__foot">
+              <b>Potential, not booked:</b> safety stock covers part of a low forecast.
+            </p>
+          </InfoTip>
+        </span>
+      </div>
+      {d.price == null
+        ? <div className="hint">
+            {scope === 'item' ? 'This item has no price' : 'No item in this category has a price'}, so the miss
+            cannot be put in pesos.
+          </div>
+        : (
+          <div className="misses">
+            <div className="misses__fig">
+              <span className="misses__k">If too low · sales at risk</span>
+              <b>{pesoK(d.sales_at_risk_php)}</b>
+              <span className="misses__sub">about {num(d.short_units)} units short</span>
+            </div>
+            <div className="misses__fig">
+              <span className="misses__k">If too high · extra stock</span>
+              <b title={`${pesoK(d.extra_holding_php)} a month to keep it`}>{pesoK(d.extra_stock_php)}</b>
+              <span className="misses__sub">about {num(d.extra_units)} units too many</span>
+            </div>
+            {unpriced.length > 0 && (
+              <p className="misses__cmp" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {num(unpriced.length)} {unpriced.length === 1 ? 'item has' : 'items have'} no price and{' '}
+                {unpriced.length === 1 ? 'is' : 'are'} left out of the category&rsquo;s average price.
+                <InfoTip label="Items with no price" width={360}>
+                  <div className="infotip__h">No price on record</div>
+                  <p>Sold over the last {num(d.checks)} months, but not counted in the average price:</p>
+                  <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                    {unpriced.map(i => (
+                      <li key={i.item_name}>{i.item_name} <span className="muted">· {num(i.units)} sold</span></li>
+                    ))}
+                  </ul>
+                </InfoTip>
+              </p>
+            )}
+          </div>
+        )}
     </div>
   );
 }
@@ -760,6 +854,12 @@ function ForecastCard({
           )}
         </div>
         <div className="fcard__side">
+          {fd.guidance?.window && (
+            <span className="fcard__window">
+              {usDate(fd.guidance.window.start)} – {usDate(fd.guidance.window.end)} ·{' '}
+              Forecast <b>{num(roundNice(fd.guidance.expected.total))} units</b>
+            </span>
+          )}
           <span className="hint" title={fd.history_end ? `Sales through ${usDate(fd.history_end)}` : undefined}>
             {fd.history_end
               ? `Based on ${monthName(fd.history_end)} Sales`

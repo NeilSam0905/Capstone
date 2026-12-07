@@ -4,5 +4,5 @@ export const MARK_KINDS = {
   closed:     { label: 'Store closed',   color: 'var(--crit)' },
   enrollment: { label: 'Enrollment',     color: 'var(--ok)' },
   exams:      { label: 'Exams',          color: 'var(--hvl)' },
-  break:      { label: 'Event/Holiday', color: 'var(--muted)' },
+  break:      { label: 'Event/Holiday', color: 'var(--holiday)' },
 };
