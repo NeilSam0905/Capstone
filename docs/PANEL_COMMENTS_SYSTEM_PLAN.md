@@ -4,9 +4,10 @@
 - B (FSN) is **done** (2026-12-07).
 - C (backup, recovery, automatic update) is covered by **another member's change, already pushed**.
   The version made here was undone so the two do not clash.
-- G (EOQ) and J (losses) are **delegated to another member**.
+- G (EOQ) and J (losses) are **done** (2026-12-07). They had been delegated to another
+  member; check with them before their own version is pushed, so the two do not clash.
 - D, E and F are left out for now.
-**Last updated:** 2026-12-07
+**Last updated:** 2026-12-07 (G and J)
 
 ---
 
@@ -35,8 +36,8 @@ Comments A, H and I are about the paper only. They are not covered here.
 |---|---|
 | B. FSN thresholds and references | **In scope** (section 3) |
 | C. Backup, recovery, automatic update | **Done by another member** (already pushed). Section 4 is kept as the original plan only |
-| G. EOQ in purchasing, cost savings | **Delegated to another member** (section 5 is their starting plan) |
-| J. Losses from inaccurate forecasts | **Delegated to another member** (section 6 is their starting plan) |
+| G. EOQ in purchasing, cost savings | **Done** (section 5; results in `docs/EOQ_PURCHASING.md`) |
+| J. Losses from inaccurate forecasts | **Done** (section 6; results in `docs/FORECAST_ERROR_COST.md`) |
 | D. 30-day horizon | Left out for now |
 | E. Alternative models for MAPE | Left out for now. The benchmark has already been run; see section 7 |
 | F. Training data quality | Left out for now |
@@ -235,6 +236,49 @@ cannot be used as it stands.
   actual orders.
 - USTore's purchase cost per item is not in the data; only the selling price is.
 
+### Done (2026-12-07)
+
+Full results: `docs/EOQ_PURCHASING.md`.
+
+**Decisions taken**
+- **Ordering habit (the savings baseline):** estimated from the monthly stock counts, as
+  recommended. 31 items have enough counts; the rest take their median, 3 orders a year.
+  "One order a month" is also reported, as the alternative baseline.
+- **Cap:** 6 months of demand.
+- **Price:** the selling price. The purchase cost is not in the data.
+
+**What was built**
+- **Shared rule:** `forecasting/ordering.py`, used by step5, the What to Order page, the
+  settings preview, the What if, the savings report and the simulation.
+- **step5:** H is now 25% of each item's price. It was ₱1.46 store-wide. An item with no price
+  keeps ₱1.46.
+  - `holding_cost_basis` is added to `Result_Prescriptive`.
+  - Two `Dim_Parameters` rows are added.
+  - A new gate checks H.
+  - EOQ is above a year of demand for 68 of 217 items. It was 218 of 223.
+- **Order quantity:** the larger of the EOQ (capped at 6 months) and the shortfall. Today 22
+  of the 23 items due are ordered at EOQ. The "reference only" note is gone.
+- **Savings:**
+  - Shown per item and as one total under the list: ₱333,843 a year at ₱1,250 per order.
+    That is 21% of ordering and holding cost against the counted habit.
+  - Per item and store-wide for both ordering-cost scenarios in
+    `data/eoq_savings_items.csv` and `data/eoq_savings_summary.csv`
+    (`scripts/eoq_savings_report.py`).
+- **Practice check:** `tools/eoq_policy_simulation.py`, on 56 items with real counts and 3
+  origins.
+  - EOQ ordering: fill 0.8494 → 0.8762 (+2.7 points, 95% CI +0.5 to +4.9).
+  - Lost sales ₱225,815 → ₱176,115.
+  - Orders 81 → 44; stock held +5%.
+- **Tests:** `tests/test_eoq_ordering.py`, 13 tests.
+
+**Not yet updated (needs approval):** these 5 existing tests pin the old order rule (the
+shortfall alone, or the old EOQ saving), so they fail now:
+- `test_whatif.py::test_nothing_changed_shows_the_current_figures`
+- `test_whatif.py::test_a_part_unit_short_is_ordered_as_a_whole_unit`
+- `test_whatif.py::test_the_eoq_saving_is_the_yearly_cost_gap`
+- `test_reorder_settings.py::test_the_preview_orders_up_to_one_review_period_past_the_reorder_point`
+- `test_reorder_settings.py::test_a_part_unit_short_is_ordered_as_a_whole_unit`
+
 ---
 
 ## 6. Comment J: potential losses from inaccurate forecasts
@@ -265,6 +309,37 @@ cannot be used as it stands.
 4. **Labelled as potential.** A shortfall in the forecast is not automatically a lost
    sale, because safety stock covers part of it. The inventory simulation gives the
    measured lost sales for the items it covers.
+
+### Done (2026-12-07)
+
+Full results: `docs/FORECAST_ERROR_COST.md`.
+
+**Changes from the plan**
+- **Scope:** the script costs the stored checks from the last Run Forecast:
+  `Result_Forecast_Check`, the same 12 windows from 2025-10-24 to 2026-10-18. That run has
+  **31** Fast items, not 34, and 13 categories.
+- **Card:** the Demand Forecast card looks ahead instead of back (changed after review,
+  2026-12-07). For the category or item on screen, it applies that forecast's typical miss
+  over its last 12 checks to the next 30 days' forecast. The 12-month totals are kept for the
+  paper.
+
+**What was built**
+- **Shared costing:** `forecasting/error_cost.py`.
+- **Script:** `scripts/forecast_error_cost.py` adds Naive, Last 30 Days Average and 6-Month
+  Average, recomputed from the scored series. These match exactly: all 528 stored actuals and
+  the stored Last 30 Days and 6-Month figures.
+- **Results, Fast items:**
+  - ₱2.54M sales at risk;
+  - ₱2.07M extra stock;
+  - 20% fewer pesos missed than the Last 30 Days Average.
+- **Results, categories:**
+  - ₱3.82M sales at risk;
+  - ₱4.21M extra stock;
+  - 35% fewer pesos missed than the Last 30 Days Average.
+- **Shipped vs simpler methods:** 9–35% fewer pesos missed.
+- **Page:** an **If the Next 30 Days Is Missed** card on Demand Forecast
+  (`GET /api/forecast/error-cost`), labelled as potential.
+- **Tests:** `tests/test_forecast_error_cost.py`, 6 tests.
 
 ---
 
@@ -306,6 +381,11 @@ shipped models. All were scored on the same 12 monthly windows (Oct 2025 – Oct
 Results are in `data/new_candidates_summary.csv` and `data/new_candidates_folds.csv`.
 The `data/` folder is gitignored, and the script is not yet committed.
 
+**Paper text (2026-12-07):** `docs/PAPER_MODEL_SELECTION_AND_HORIZON.md`, section 1: the
+methods tried, and the six models kept at each level (four most accurate, plus Prophet and
+the Last 30 Days Average as references), with references. Note: on 2026-12-07 the two
+`new_candidates_*.csv` files and the script were not found on disk.
+
 ### D. 30-day horizon (not started)
 Current evidence:
 - supplier lead times are 14–28 days (`scripts/step5a_set_lead_times.py`), so 30 days
@@ -314,6 +394,10 @@ Current evidence:
 - the reorder calculation uses the 30-day total.
 
 A possible later test would score the shipped models at 7, 14, 30 and 60 days.
+
+**Paper text (2026-12-07):** `docs/PAPER_MODEL_SELECTION_AND_HORIZON.md`, section 2: four
+reasons for 30 days (monthly review, lead times, the reorder calculation, 82% of item-days
+with no sale), for categories and Fast items alike. An explanation, not a measured test.
 
 ### F. Training data quality (not started)
 The cleaning steps exist but are spread across scripts and docs:
@@ -325,6 +409,11 @@ The cleaning steps exist but are spread across scripts and docs:
 
 A possible later step is one data-quality report per month.
 
+**Paper text (2026-12-07):** `docs/PAPER_MODEL_SELECTION_AND_HORIZON.md`, section 2A: the
+dataset in figures (Table Y) and the seven cleaning steps, with the two remaining limits
+(stock known for 14.2% of records; 17.7% allocated). It discloses the synthetic 2023
+training history that step4 / step4c use by default.
+
 ---
 
 ## 8. Decisions
@@ -334,9 +423,9 @@ A possible later step is one data-quality report per month.
 | B | References for FSN and the 80th-percentile (Pareto) cutoff | **Decided:** the manuscript's own references (Dunford 2014; Tambunan 2018; Mohammed 2024; Axsäter 2006; Han 2022; Syntetos, Boylan & Croston 2005). |
 | C | Time of day for the automatic update | 4 PM, when the store closes (passed on; the pushed change is another member's) |
 | C | Restore button on the Logs page | Yes (passed on; the pushed change is another member's) |
-| G | *(Delegated)* The store's current ordering habit, as the savings baseline | **Recommended:** estimate it from the 23 monthly stock counts (a stock increase between counts = a delivery). Or assume one order a month. |
-| G | *(Delegated)* Maximum months of demand one order may cover | 6 months suggested |
-| G, J | *(Delegated)* Price used for holding cost and losses | Selling price, or cost price (needs the store's typical markup) |
+| G | The store's current ordering habit, as the savings baseline | **Decided:** estimated from the monthly stock counts (a rise between counts = a delivery); items without enough counts take the median. One order a month is reported too. |
+| G | Maximum months of demand one order may cover | **Decided:** 6 months |
+| G, J | Price used for holding cost and losses | **Decided:** selling price (the purchase cost is not in the data) |
 
 ---
 
@@ -346,5 +435,5 @@ A possible later step is one data-quality report per month.
 |---|---|
 | Support the FSN classification with defined thresholds and references | **How items are classed** on the FSN Classification page. It shows each rule with its live number: Fast at ADUS ≥ 1.58 (80th percentile), no Fast item without a sale in 90 days, and "thin history" under 30 selling days. It re-runs the classes at the 75th, 80th and 85th percentiles (44 / 34 / 23 Fast). 271 of 292 items (92.8%) keep their class, which confirms the 80th percentile; the 21 borderline items are listed. The cutoff's references (Dunford 2014 for Pareto; Tambunan 2018 and Mohammed 2024 for Pareto-based FSN) stay in the paper, not on the page. The figures come from the pipeline's own classifier through `/api/fsn/basis`. |
 | Establish data backup, recovery, and automatic update procedures | *Done by another member (already pushed)* |
-| Integrate the EOQ into purchasing decisions and quantify the cost savings it can achieve | *Delegated to another member* |
-| Add the potential inventory losses from inaccurate forecasts | *Delegated to another member* |
+| Integrate the EOQ into purchasing decisions and quantify the cost savings it can achieve | **EOQ now sets the order on What to Order.** The holding cost is 25% of each item's own price (it was one store-wide ₱1.46), so EOQ is above a year of demand for 68 of 217 items instead of 218 of 223. When stock reaches the reorder point, the order is the larger of the EOQ (at most 6 months of sales) and what the shelf needs. Against the store's current ordering, read from its monthly stock counts, EOQ ordering saves about **₱334,000 a year (21%)** at ₱1,250 per order; one order a month as the baseline gives ₱2.2M. In an inventory simulation on real opening stock, EOQ ordering served more demand (fill +2.7 points) and lost ₱49,700 less in sales, with half the orders. Per-item and store-wide tables are in `data/eoq_savings_*.csv`. |
+| Add the potential inventory losses from inaccurate forecasts | **If the Next 30 Days Is Missed** on Demand Forecast: for the category or item on screen, what the next 30 days' forecast could cost if it misses the way it has over its last 12 checks (sales at risk if too low, extra stock if too high). For the paper, over the 12 monthly checks, the Fast-item forecasts would have put ₱2.54M of sales at risk and ₱2.07M in extra stock (categories: ₱3.82M and ₱4.21M). That is 9–35% less than simpler methods (Naive, Last 30 Days Average, 6-Month Average); against ordering on last month's sales it is 20% less for items and 35% less for categories. Labelled as potential: safety stock covers part of a shortfall. Tables are in `data/forecast_error_cost_*.csv`. |
