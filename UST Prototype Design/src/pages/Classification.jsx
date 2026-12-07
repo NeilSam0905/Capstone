@@ -6,6 +6,7 @@ import DataTable from '../components/DataTable';
 import { Loading } from '../components/Pending';
 import { HBars } from '../components/charts';
 import FsnBandModal from '../components/FsnBandModal';
+import FsnBasisModal from '../components/FsnBasisModal';
 import Icon from '../components/Icon';
 import InfoTip from '../components/InfoTip';
 import { num, FSN_TONE, FSN_LABEL, RULE, RULE_ORDER } from '../lib/format';
@@ -24,6 +25,9 @@ import { num, FSN_TONE, FSN_LABEL, RULE, RULE_ORDER } from '../lib/format';
  *     80th and 85th percentile cutoffs). That is a methods-section exhibit,
  *     not an operating one.
  *   - The ADUS, CV% and Stockout columns, for the same reason.
+ * Both are one click away, not gone: "How items are classed" on the item list
+ * opens FsnBasisModal - the rules with their cutoffs, the 75/80/85 check, the
+ * borderline items - for whoever asks why an item is in its group.
  *
  * The decision rules (manuscript Sec. 3.3.1) come from /api/fsn/decision-rules
  * (backend/decision_rules.py): each item's action, and for "Review for
@@ -55,6 +59,7 @@ export default function Classification({ filters }) {
     { key: `classification:rules:${threshold ?? 'default'}` });
 
   const [band, setBand] = useState(null);       // 'F' | 'S' | 'N' | null
+  const [basisOpen, setBasisOpen] = useState(false);
   const [bestBand, setBestBand] = useState('All');
   const [q, setQ] = useState('');
   const [fsn, setFsn] = useState('All');
@@ -230,6 +235,9 @@ export default function Classification({ filters }) {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             {/* The manuscript's decision rule card (Sec. 3.3.1), as a help
                 panel: the key to the Action column below. */}
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setBasisOpen(true)}>
+              <Icon name="info" size={13} /> How items are classed
+            </button>
             <DecisionRules
               rules={rules}
               counts={ruleCounts}
@@ -303,6 +311,7 @@ export default function Classification({ filters }) {
       {/* No onOpenFullList: the full list is the card directly behind this
           modal, so the button would point at itself. */}
       <FsnBandModal band={band} onClose={() => setBand(null)} products={products} />
+      {basisOpen && <FsnBasisModal onClose={() => setBasisOpen(false)} />}
     </div>
   );
 }

@@ -376,6 +376,8 @@ export const setSummaryGoal = (kind, key, goalPhp) =>
 // ---------------------------------------------------------------- FSN
 
 export const getFsnSensitivity = () => get('/fsn/sensitivity');
+/** How items are classed: rules, cutoffs at 75/80/85, borderline items, sources. */
+export const getFsnBasis = () => get('/fsn/basis');
 
 // ---------------------------- analytics the pipeline has produced (or not) --
 // Do not "fill these in" client-side: forecasts come from

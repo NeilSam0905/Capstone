@@ -1482,6 +1482,14 @@ def get_fsn_sensitivity():
     return jsonify(catalog.fsn_sensitivity(con()))
 
 
+@app.get("/api/fsn/basis")
+def get_fsn_basis():
+    """How items are classed: the rules, the cutoff and split at the 75th/80th/
+    85th percentile, how many items keep their class across the three, the
+    borderline items, and the manuscript's sources (catalog.fsn_basis)."""
+    return jsonify(catalog.fsn_basis(con()))
+
+
 @app.get("/api/fsn/decision-rules")
 def get_fsn_decision_rules():
     """What to do about each SKU's FSN class (manuscript Sec. 3.3.1), with the

@@ -500,3 +500,123 @@ def fsn_sensitivity(con, thresholds=(75, 80, 85)):
             "cutoff": round(float(r.cutoffs[t]), 4),
         }
     return out
+
+
+# The manuscript's sources for the FSN method (Sec. 2.1.3 and 3.3.1), as its
+# reference list prints them. `basis` says what each one supports, so the
+# Classification page can show why each rule is there, not only that it is.
+FSN_REFERENCES = [
+    {"cite": "Dunford et al., 2014",
+     "basis": "The Pareto principle: roughly 80% of the output comes from 20% of the "
+              "inputs. This is why the Fast cutoff is the top 20% of selling rates "
+              "(the 80th percentile).",
+     "full": "Dunford, R., Su, Q., Tamang, E., & Wintour, A. (2014). The Pareto principle. "
+             "PEARL. https://doi.org/10.24382/swfr-wr17"},
+    {"cite": "Tambunan et al., 2018",
+     "basis": "FSN analysis with Pareto-based class boundaries, applied to a comparable "
+              "inventory; FSN directs attention to the items that drive most sales.",
+     "full": "Tambunan, M. M., Syahputri, K., Rizkya, I., Sari, R. M., & Cahyo, M. D. (2018). "
+             "Storage design using fast moving, slow moving and non moving (FSN) analysis. "
+             "MATEC Web of Conferences, 197, Article 14005. "
+             "https://doi.org/10.1051/matecconf/201819714005"},
+    {"cite": "Mohammed et al., 2024",
+     "basis": "Pareto-based FSN boundaries in retail and institutional inventory "
+              "management.",
+     "full": "Mohammed, H. O., Abdullahi, S., & Abba, A. (2024). Inventory management "
+             "methods, approaches, benefits, and challenges. International Journal of Social "
+             "Sciences and Management Review, 7(4), 164-177. "
+             "https://doi.org/10.37602/IJSSMR.2024.7410"},
+    {"cite": "Axsäter, 2006",
+     "basis": "Classifying items by how fast they deplete over a period: the selling "
+              "rate (ADUS) the classes are drawn on.",
+     "full": "Axsäter, S. (2006). Inventory control (2nd ed.). Springer."},
+    {"cite": "Han et al., 2022",
+     "basis": "The three classes: fast and consistent turnover, irregular or reduced "
+              "turnover, and no sales in the observation window (Non-moving).",
+     "full": "Han, J., Pei, J., & Tong, H. (2022). Data mining: Concepts and techniques "
+             "(4th ed.). Morgan Kaufmann."},
+    {"cite": "Syntetos et al., 2005",
+     "basis": "Demand that comes and goes is a pattern of its own and is judged on the "
+              "days an item was actually on sale, not on calendar days.",
+     "full": "Syntetos, A. A., Boylan, J. E., & Croston, J. D. (2005). On the categorization "
+             "of demand patterns. Journal of the Operational Research Society, 56(5), "
+             "495-503. https://doi.org/10.1057/palgrave.jors.2601841"},
+]
+
+
+def fsn_basis(con, thresholds=(75, 80, 85), borderline_limit=50):
+    """How the FSN classes are drawn, with the numbers behind them: the rules
+    and their settings (from step3_fsn_classification.py, not restated), the
+    ADUS cutoff and F/S/N split at each threshold, how many items keep their
+    class across all three (the manuscript's stability test, Sec. 3.3.1), the
+    borderline items, and the sources.
+
+    Computed by step3's own classify() on the data as it is now. The classes on
+    Dim_Product were written by the last update, so `last_update` carries
+    their split too, and `matches_last_update` says whether the two agree; a
+    tally recorded since then can move an item before the next update does.
+    """
+    import pandas as pd
+    import step3_fsn_classification as step3      # scripts/, on sys.path via pipeline
+
+    products = pd.read_sql("SELECT product_id, item_name, entry_date FROM Dim_Product", con)
+    r = step3.classify(products, step3.load_fact(con))
+    moving, primary = r.moving, step3.PRIMARY_THRESHOLD
+    thresholds = [t for t in thresholds if f"class_{t}" in moving]
+
+    by_threshold = [{
+        "percentile": t,
+        "cutoff": round(float(r.cutoffs[t]), 4),
+        "F": int((moving[f"class_{t}"] == "F").sum()),
+        "S": int((moving[f"class_{t}"] == "S").sum()),
+        "N": int(len(r.non_moving)),
+        "primary": t == primary,
+    } for t in thresholds]
+
+    label_cols = [f"class_{t}" for t in thresholds]
+    borderline = moving[moving[label_cols].nunique(axis=1) > 1] if len(moving) else moving
+    n_moving = int(len(moving))
+    n_stable = n_moving - int(len(borderline))
+    hvl = int(moving["HVL"].sum()) if "HVL" in moving else 0
+
+    stored = {k: 0 for k in ("F", "S", "N")}
+    for row in con.execute("SELECT fsn_class, COUNT(*) FROM Dim_Product "
+                           "WHERE fsn_class IS NOT NULL GROUP BY fsn_class"):
+        if row[0] in stored:
+            stored[row[0]] = int(row[1])
+    live = next((b for b in by_threshold if b["primary"]), None)
+
+    window_end = r.last_any_sale
+    return {
+        "rules": {
+            "primary_percentile": primary,
+            "thresholds": thresholds,
+            "stale_days": step3.STALE_DAYS,
+            "hvl_min_dates": step3.HVL_MIN_DATES,
+            "imputed_weight": 0.5,
+            "excludes_censored_days": bool(step3.EXCLUDE_CENSORED_DAYS),
+        },
+        "window_end": None if pd.isna(window_end) else window_end.date().isoformat(),
+        "by_threshold": by_threshold,
+        "moving": n_moving,
+        "stable": n_stable,
+        "stable_share": round(n_stable / n_moving, 4) if n_moving else None,
+        # The manuscript's test: the 80th percentile is confirmed when most
+        # items keep their class at all three cutoffs.
+        "confirmed": bool(n_moving and n_stable / n_moving > 0.5),
+        "borderline_count": int(len(borderline)),
+        "borderline": [{
+            "product_id": int(b.product_id),
+            "item_name": b.item_name,
+            "adus": round(float(b.ADUS), 3),
+            "selling_days": int(b.active_tally_dates),
+            "classes": {str(t): getattr(b, f"class_{t}") for t in thresholds},
+        } for b in borderline.sort_values("ADUS", ascending=False)
+                             .head(borderline_limit).itertuples()],
+        "demoted_stale": int(len(r.demoted)),
+        "hvl": hvl,
+        "never_sold": int(len(r.never_sold)),
+        "last_update": stored,
+        "matches_last_update": bool(live and all(stored[k] == live[k] for k in ("F", "S", "N"))),
+        "references": FSN_REFERENCES,
+    }
