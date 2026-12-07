@@ -5,7 +5,7 @@ import {
   runPipeline, stopPipeline, getPipelineStatus, getPipelineStaleness,
   getInventoryCounts, saveInventoryCount, correctOnHand, deleteInventoryCount,
   getStockPosition, ALL_CATEGORIES, ALL_SUPPLIERS, UNATTRIBUTED, addProduct,
-  importInventoryCounts, importTallyEntries, addTallyWorkbook,
+  importInventoryCounts, importTallyEntries,
   getNamesToReview, settleName, renameProduct, getProductPrice, setProductPrice,
   setProductDiscontinued,
   getRestocks, addRestock, markRestockDelivered, deleteRestock,
@@ -1573,7 +1573,7 @@ function CurrentStockModal({ open, onClose, onChanged }) {
 
   const columns = [
     {
-      key: 'item_name', label: 'Item', strong: true, width: '30%',
+      key: 'item_name', label: 'Item', strong: true, width: '31%',
       render: (v, row) => (
         <span className="stock-item">
           <span className="cell-trunc" title={v}>{v}</span>
@@ -1581,41 +1581,42 @@ function CurrentStockModal({ open, onClose, onChanged }) {
         </span>
       ),
     },
-    { key: 'category',       label: 'Category', truncate: true, width: '15%' },
-    { key: 'supplier_name',  label: 'Supplier', truncate: true, width: '16%' },
+    { key: 'category',       label: 'Category', truncate: true, width: '16%' },
+    { key: 'supplier_name',  label: 'Supplier', truncate: true, width: '18%' },
     {
-      key: 'current_price_php', label: 'Price', num: true, width: '10%',
+      key: 'current_price_php', label: 'Price', num: true, width: '9%',
       render: v => (v == null ? <span className="muted">—</span> : pesoExact(v)),
     },
     {
+      // Zero in red: the one figure on this list that needs someone to act.
       key: 'current_stock', label: 'On hand', num: true, strong: true, width: '9%',
-      render: (v, row) => <span title={stockNote(row)}>{num(v)}</span>,
+      render: (v, row) => (
+        <span className={v === 0 ? 'stock-zero' : undefined} title={stockNote(row)}>{num(v)}</span>
+      ),
     },
     {
       key: 'days_of_supply', label: 'Days left', num: true, width: '8%',
-      render: v => v == null ? <span className="muted">—</span> : Math.round(v),
+      render: v => v == null ? <span className="muted">—</span>
+        : <span className={Math.round(v) === 0 ? 'stock-zero stock-zero--soft' : undefined}>{Math.round(v)}</span>,
     },
     {
-      key: 'product_id', label: '', width: '12%',
+      key: 'product_id', label: '', width: '9%',
       render: (id, row) => {
         const busy = busyId === id;
         // A gold Edit link, as on a row in Edit Tally Entries. The open row's
         // fields are drawn by editorFor below, so it shows no link.
         if (editing?.product_id === id) return null;
-        // Mark discontinued / Restore is in the open row (editorFor).
+        // Change price and Mark discontinued / Restore are in the open row
+        // (editorFor).
         return (
           <span className="edit-dates__actions stock-actions">
-            <button type="button" className="linkish" disabled={busy}
-                    title="Correct the units on hand, or record a new name the tally sheet uses"
+            <button type="button" className="btn btn--ghost btn--sm stock-editbtn" disabled={busy}
+                    title="Correct the units on hand, change the price, or record a new name the tally sheet uses"
                     onClick={() => {
                       setMessage(null);
                       setEditing({ product_id: id, value: String(row.current_stock ?? 0), newName: '' });
                     }}>
-              Edit
-            </button>
-            <button type="button" className="linkish" title="Change the listed price, or see its history"
-                    onClick={() => { setMessage(null); setPricing(row); }}>
-              Price
+              <Icon name="pencil" size={12} /> Edit
             </button>
           </span>
         );
@@ -1657,15 +1658,24 @@ function CurrentStockModal({ open, onClose, onChanged }) {
             <button type="button" className="btn btn--ghost btn--sm" disabled={busy}
                     onClick={() => setEditing(null)}>Cancel</button>
           </span>
-          {/* Set apart at the far end, in red, so it is not taken for Save. */}
-          <button type="button"
-                  className={'btn btn--sm stock-editrow__status' + (row.discontinued ? ' btn--ghost' : ' btn--crit')}
-                  disabled={busy} onClick={() => toggleDiscontinued(row)}
-                  title={row.discontinued
-                    ? 'Put this item back in the tally item lists'
-                    : 'Take this item out of the tally item lists. Its history is kept, and it can be restored.'}>
-            {row.discontinued ? 'Restore item' : 'Mark discontinued'}
-          </button>
+          {/* Set apart at the far end, so neither is taken for Save: Change
+              price on top (the only way to the price window from here),
+              Mark discontinued in red under it. */}
+          <span className="stock-editrow__side">
+            <button type="button" className="btn btn--ghost btn--sm" disabled={busy}
+                    title="Change the listed price, or see its history"
+                    onClick={() => { setMessage(null); setPricing(row); }}>
+              Change price
+            </button>
+            <button type="button"
+                    className={'btn btn--sm' + (row.discontinued ? ' btn--ghost' : ' btn--crit')}
+                    disabled={busy} onClick={() => toggleDiscontinued(row)}
+                    title={row.discontinued
+                      ? 'Put this item back in the tally item lists'
+                      : 'Take this item out of the tally item lists. Its history is kept, and it can be restored.'}>
+              {row.discontinued ? 'Restore item' : 'Mark discontinued'}
+            </button>
+          </span>
         </div>
       </div>
     );
@@ -1728,7 +1738,7 @@ function CurrentStockModal({ open, onClose, onChanged }) {
               <div className="notice notice--warn" style={{ marginBottom: 10 }}>{message.text}</div>
             )}
 
-            <div className="modal-grow">
+            <div className="modal-grow stock-table">
               {shown.length === 0
                 ? <div className="empty">No item matches those filters.</div>
                 : <DataTable
@@ -3105,68 +3115,11 @@ function StepProblem({ step }) {
   );
 }
 
-/** Add the store's own tally workbook to rawdata/, where the next pipeline
- *  run reads it. This is how next academic year's workbook gets in without a
- *  developer: step0 reads every workbook in that folder, so there is no list
- *  to edit. A workbook of the same name is moved to rawdata/replaced/, never
- *  overwritten, and a month already in another workbook is read from this
- *  one from now on (the response says which). */
-function AddWorkbookButton({ onResult }) {
-  const input = useRef(null);
-  const [busy, setBusy] = useState(false);
-
-  async function pick(e) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setBusy(true);
-    onResult(null);
-    try {
-      onResult(await addTallyWorkbook(file));
-    } catch (err) {
-      onResult({ ok: false, error: err.message });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <>
-      <input ref={input} type="file" accept=".xlsx" onChange={pick} style={{ display: 'none' }} />
-      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => input.current?.click()}
-              title="The store's tally workbook, with its monthly '<MONTH> - TBS' sheets">
-        <Icon name="download" size={13} /> {busy ? 'Checking…' : 'Add Tally Workbook'}
-      </button>
-    </>
-  );
-}
-
-function WorkbookResult({ result }) {
-  if (!result) return null;
-  if (!result.ok) {
-    return <div className="notice notice--warn" style={{ marginBottom: 12 }}><b>Not added:</b> {result.error}</div>;
-  }
-  const over = result.takes_over ?? [];
-  return (
-    <div className="notice notice--ok" style={{ marginBottom: 12 }}>
-      <b>Saved {result.saved_as}</b> — tally sheets for {result.months.map(longMonth).join(', ')}.
-      {result.replaced_file && <> The previous copy was moved to <span className="mono">{result.replaced_file}</span>.</>}
-      {over.length > 0 && (
-        <> {over.map(t => longMonth(t.month)).join(', ')} {over.length === 1 ? 'is' : 'are'} also
-        in {[...new Set(over.flatMap(t => t.from))].join(', ')}; from now
-        on {over.length === 1 ? 'it is' : 'they are'} read from this workbook instead.</>
-      )}
-      {' '}Run Analytics to load it.
-    </div>
-  );
-}
-
 function FullPipelineRun({ onChanged, attention = false }) {
   // The failed / skipped boxes under the run, closed with their X until the
   // next run starts.
   const [closedNotices, setClosedNotices] = useState({});
   const closeNotice = which => setClosedNotices(c => ({ ...c, [which]: true }));
-  const [workbookResult, setWorkbookResult] = useState(null);
   const [pipelineStatus, setPipelineStatus] = useState(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -3275,9 +3228,7 @@ function FullPipelineRun({ onChanged, attention = false }) {
             Run it after recording sales, counts or dates, so the dashboard includes them.
           </div>
         </div>
-        <AddWorkbookButton onResult={setWorkbookResult} />
       </div>
-      <WorkbookResult result={workbookResult} />
 
       <div className="run-choices">
         <button type="button"

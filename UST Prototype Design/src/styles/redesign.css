@@ -1427,10 +1427,26 @@ tfoot td.subtotal { background: var(--gold-wash); font-weight: 700; color: var(-
 .stock-rename__input { flex: 1 1 260px; min-width: 0; font-weight: 400; }
 .stock-editrow__qty { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .stock-editrow__qty .stock-edit { width: 90px; }
-/* Mark discontinued / Restore: pushed to the far end of the open row, away
-   from Save and Cancel. */
-.stock-editrow__status { margin-left: auto; white-space: nowrap; }
+/* Change price over Mark discontinued / Restore: pushed to the far end of
+   the open row, away from Save and Cancel, one on top of the other at the
+   same width. */
+.stock-editrow__side { margin-left: auto; display: inline-flex; flex-direction: column; gap: 6px; }
+.stock-editrow__side .btn { white-space: nowrap; justify-content: center; }
 .stock-actions { display: inline-flex; gap: 6px; flex-wrap: nowrap; }
+/* Current inventory's table: larger type and roomier rows than the shared
+   .tbl, as the list a modal is for; a real Edit button at the end of each
+   row; zero on hand in red. */
+.stock-table .tbl thead th { font-size: 11px; }
+.stock-table .tbl tbody td { padding: 14px 12px; font-size: 14px; }
+.stock-table .tbl tbody td.strong { font-size: 14.5px; }
+.stock-table .tbl tbody td.num { font-size: 14.5px; }
+.stock-editbtn {
+  padding: 5px 10px; gap: 5px;
+  color: var(--gold-deep); background: var(--gold-wash); border-color: var(--gold-line);
+}
+.stock-editbtn:hover:not(:disabled) { color: var(--ink); background: var(--gold); border-color: var(--gold); }
+.stock-zero { color: var(--crit); }
+.stock-zero--soft { opacity: .7; }
 .stock-actions.edit-dates__actions { gap: 8px; }
 
 

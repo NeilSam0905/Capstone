@@ -334,8 +334,8 @@ def _summarise_warning(step_id, stdout):
     names = list(dict.fromkeys(_UNREADABLE.findall(stdout or ""))) if step_id == "step0" else []
     if names:
         return (f"Could not read {', '.join(repr(n) for n in names)} in rawdata/, so it was left out; "
-                f"the other workbooks were converted. Replace it with a good copy (Add Tally Workbook) "
-                f"or remove it, then run the update again.")
+                f"the other workbooks were converted. Put a good copy in rawdata/ in its "
+                f"place, or remove it, then run the update again.")
     return ("This step finished, but a check at its end did not pass. "
             "See Technical details for the figures.")
 
