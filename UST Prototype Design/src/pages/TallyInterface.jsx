@@ -144,7 +144,7 @@ function ImportButton({ onImport, onDone, label = 'Import CSV / Excel', hint, ti
         <input ref={input} type="file" accept=".csv,.xlsx" onChange={pick} style={{ display: 'none' }} />
         <button className="btn btn--ghost btn--sm" disabled={busy} title={title}
                 onClick={() => input.current?.click()}>
-          <Icon name="download" size={13} /> {busy ? 'Importing…' : label}
+          <Icon name="upload" size={13} /> {busy ? 'Importing…' : label}
         </button>
         {hint && <span className="hint">{hint}</span>}
       </span>
