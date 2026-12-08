@@ -5,7 +5,8 @@ lists the references they add; section 4 is for the authors only (where every fi
 from).
 
 Figures are from the last Run Forecast (12 walk-forward checks, 24 Oct 2025 – 18 Oct 2026),
-`ustore.db` and the benchmark files in `data/`, read 7 Dec 2026.
+`ustore.db` and the benchmark files in `data/`, read 8 Dec 2026 from the shared (vault) copy of
+the database: the same snapshot as Chapter 4 of the manuscript (99,489 sales records).
 
 ---
 
@@ -51,18 +52,18 @@ benchmark, plus two kept as references.
 
 | Level | Model | WAPE | Role |
 |---|---|---:|---|
-| Category (13) | **6-Month Average + School Calendar** | **47.6%** | Recommended |
-| | 6-Month Average | 52.6% | Kept: accurate |
+| Category (13) | **6-Month Average + School Calendar** | **45.8%** | Recommended |
+| | 6-Month Average | 49.5% | Kept: accurate |
 | | Prophet | 52.6% | Reference: established automatic model |
-| | 3-Month Average | 58.0% | Kept: accurate, reacts faster to change |
-| | TSB | 59.6% | Kept: built for intermittent demand |
-| | Last 30 Days Average | 71.6% | Reference: naive baseline |
-| Fast item (31) | **Category Blend + School Calendar** | **66.0%** | Recommended |
-| | Weighted Average (EWMA) | 68.9% | Kept: accurate |
-| | Category Blend | 69.1% | Kept: accurate |
-| | TSB | 69.7% | Kept: built for intermittent demand |
-| | Prophet | 76.5% | Reference: established automatic model |
-| | Last 30 Days Average | 78.9% | Reference: naive baseline |
+| | TSB | 56.4% | Kept: built for intermittent demand |
+| | 3-Month Average | 56.8% | Kept: accurate, reacts faster to change |
+| | Last 30 Days Average | 70.8% | Reference: naive baseline |
+| Fast item (34) | **Category Blend + School Calendar** | **64.5%** | Recommended |
+| | Category Blend | 66.1% | Kept: accurate |
+| | Weighted Average (EWMA) | 67.4% | Kept: accurate |
+| | TSB | 67.8% | Kept: built for intermittent demand |
+| | Prophet | 75.4% | Reference: established automatic model |
+| | Last 30 Days Average | 78.0% | Reference: naive baseline |
 
 The models kept are supported by the forecasting literature:
 
@@ -71,7 +72,7 @@ The models kept are supported by the forecasting literature:
 - **TSB** was designed for intermittent demand, where many days have no sales. Unlike Croston's
   method, it updates the chance of a sale every period, so it does not keep forecasting demand
   for an item that has stopped selling (Croston, 1972; Teunter et al., 2011). It suits the
-  store, where 82% of item-days record no sale.
+  store, where 81% of item-days record no sale.
 - **Prophet** is a widely used automatic forecasting model that handles trend, seasonality and
   holidays (Taylor & Letham, 2018). It is kept as a recognised reference point, even though it
   tended to over-forecast on this data.
@@ -80,9 +81,9 @@ The models kept are supported by the forecasting literature:
   accuracy is measured against it.
 
 The recommended model at each level is the most accurate one. At the category level, the
-6-Month Average with the school-calendar adjustment cut WAPE from 71.6% (naive) to 47.6%. At
+6-Month Average with the school-calendar adjustment cut WAPE from 70.8% (naive) to 45.8%. At
 the Fast-item level, the Category Blend with the school calendar averages the item's own TSB
-forecast with its share of the category forecast. It cut WAPE from 78.9% to 66.0%. The other
+forecast with its share of the category forecast. It cut WAPE from 78.0% to 64.5%. The other
 models stay selectable on the Demand Forecast page, so the store can compare them on its own
 items.
 
@@ -106,15 +107,15 @@ support:
    reorder point plus 30 days of demand. The reorder point covers the lead time; the 30 days
    cover the period until the next review. The forecast therefore feeds the order directly,
    with no conversion between time scales.
-4. **Daily sales are too sparse to forecast one day at a time.** Of the 99,458 item-days in the
-   data, 81,747 (82%) record no sale. Summing demand over 30 days turns this pattern of
+4. **Daily sales are too sparse to forecast one day at a time.** Of the 99,489 item-days in the
+   data, 80,914 (81.3%) record no sale. Summing demand over 30 days turns this pattern of
    occasional sales into a stable total. Temporal aggregation of this kind is an established
    way of improving forecasts of intermittent demand (Nikolopoulos et al., 2011).
 
 The same horizon is used for categories and for Fast items, for the same reasons: both feed
 the same monthly purchasing decision, and both are bound by the same supplier lead times.
 Category totals are less sparse than single items, which is one reason they are forecast
-more accurately (47.6% against 66.0% WAPE).
+more accurately (45.8% against 64.5% WAPE).
 
 A 7- or 14-day forecast would not cover the 18- and 28-day lead times, so it could not size an
 order that has to last until the delivery arrives. A 60-day forecast would reach past the next
@@ -132,12 +133,13 @@ clean daily series per item. Table Y summarises the dataset.
 | | Count |
 |---|---:|
 | Sales period | 2 May 2024 – 18 Oct 2026 |
-| Item-day records | 99,458 |
-| &nbsp;&nbsp;with a sale | 17,711 (17.8%) |
-| &nbsp;&nbsp;with no sale | 81,747 (82.2%) |
-| Units sold | 99,240 |
-| Catalogue items (after name consolidation) | 546 |
-| &nbsp;&nbsp;with at least one unit sold | 286 |
+| Item-day records | 99,489 |
+| &nbsp;&nbsp;with a sale | 18,575 (18.7%) |
+| &nbsp;&nbsp;with no sale | 80,914 (81.3%) |
+| Units sold | 105,190 |
+| Catalogue items (after name consolidation) | 551 |
+| &nbsp;&nbsp;with at least one unit sold | 292 |
+| &nbsp;&nbsp;provisional (new names awaiting confirmation) | 31 |
 | Suppliers (after name consolidation) | 20 |
 | Records rejected by the transformation | 0 |
 | Records with an allocated (estimated) quantity | 17,566 (17.7%) |
@@ -149,11 +151,13 @@ for analysis. The following steps make them usable for training. Each step is ap
 way on every update, so the cleaning is reproducible.
 
 1. **Consistent item names.** The tally sheets name the same item in different ways (spelling,
-   abbreviations, size or colour suffixes). A controlled vocabulary maps every name found on the
-   sheets, 681 in all, to one canonical item, so each item's sales form a single series.
+   abbreviations, size or colour suffixes). A controlled vocabulary maps every known name on the
+   sheets, 647 in all, to one canonical item, so each item's sales form a single series.
    Supplier names were standardised the same way. A name the vocabulary does not know is never
-   dropped or guessed: it is held for staff to confirm under *Names to review*, and loaded once
-   confirmed.
+   dropped or matched by guesswork: it is loaded as a provisional item of its own and listed
+   under *Names to review*, where staff confirm whether it is a new item or a new name for an
+   existing one. The 31 names first seen on the sheets from August to October 2026 are such
+   provisional items, awaiting the store's confirmation.
 2. **Explicit zeros only where a sheet is a daily tally.** A blank cell on a daily tally sheet
    means nothing of that item was sold, so it is recorded as a zero. Some early sheets are
    periodic stock counts instead of daily tallies; their blanks mean "not recorded" and are left
@@ -176,8 +180,9 @@ way on every update, so the cleaning is reproducible.
    order would otherwise read as a jump in everyday demand.
 6. **Automatic checks on every update.** Each step of the pipeline ends with automatic checks on
    what it produced, and a failed check stops the update or is reported on the Update Analytics
-   page. Every record in the source workbooks resolved to a known item and a valid date: the
-   exception log, which holds any record that cannot be transformed, is empty.
+   page. Every record in the source workbooks was loaded with a valid date and an item, known
+   or provisional: the exception log, which holds any record that cannot be transformed, is
+   empty.
 7. **Every scored test is on real sales.** Sales before May 2024 survive only as batch totals
    for February–August 2023. Their split across days is modelled, so they are used only as extra
    *training* history, kept apart from the recorded sales. The shipped models look back at most
@@ -223,15 +228,16 @@ Check each against the source and format it in the manuscript's style before use
 
 | Figure | Source |
 |---|---|
-| Table X WAPEs | `Result_Forecast_Check` in `ustore.db`: sum of absolute error ÷ sum of actual, per model, over 12 checks (156 category windows, 372 item windows). Re-running the forecast moves them slightly. |
+| Table X WAPEs | `Result_Forecast_Check` in `ustore.db`: sum of absolute error ÷ sum of actual, per model, over 12 checks (156 category windows, 408 item windows). Re-running the forecast moves them slightly. |
 | Methods tried, rounds 1–2 (32 methods) | `data/category_benchmark_summary.csv` (27 methods), `data/fastmoving_benchmark_summary.csv` (29 methods) |
 | Round 3 (15 new candidates), "within one point", bootstrap intervals | `docs/PANEL_COMMENTS_SYSTEM_PLAN.md`, section 7 E. Its result files (`data/new_candidates_*.csv`) and script are **not on disk now**; rerun or restore them before the defence if the panel asks for them. |
 | "About 20 methods reached the same error" | Same section 7 E |
-| Lead times 14 / 18 / 28 days | `scripts/step5a_set_lead_times.py`; 129, 391 and 26 items |
-| 82% of item-days with no sale | `Fact_Sales`: 81,747 of 99,458 rows |
+| Lead times 14 / 18 / 28 days | `scripts/step5a_set_lead_times.py`; 131, 394 and 26 items |
+| 81.3% of item-days with no sale | `Fact_Sales`: 80,914 of 99,489 rows |
 | Order = reorder point + 30 days | `backend/app.py`, `REVIEW_PERIOD_DAYS = 30` |
 | Table Y | `ustore.db`: `Fact_Sales` (rows, quantities, `imputation_flag`, `is_censored`), `Dim_Product`, `Exception_Log` (0 rows) |
-| 681 sheet names | `data/vocab_mapping_FINAL_v5.csv` (682 lines including the header) |
+| 647 sheet names | The vault copy of `data/vocab_mapping_FINAL_v5.csv` that the database was built with (647 names). The local file on one machine has 681: 34 confirmations made in the Tally Interface on 30 Oct and 2 Nov 2026, after this snapshot and not yet in the vault |
+| 31 provisional items | `Name_Review` (31 rows), each also a `Dim_Product` item; 1,153 sales records, 1,666 units |
 | Zeros only on daily-tally sheets | `scripts/step0_convert_sales_with_zeros.py` (density test per month) |
 | Allocation by stock, then nearest month, then equal split | Chapter 4 draft, Table 6; `scripts/proportional_allocation.py` |
 | Half weight for allocated records; out-of-stock days left out (classification only) | `scripts/step3_fsn_classification.py` |
@@ -240,8 +246,22 @@ Check each against the source and format it in the manuscript's style before use
 
 **To keep straight in the defence:**
 
+- **Which snapshot.** Every figure here, and in Chapter 4, is from the shared vault database
+  (99,489 records, 105,190 units, 551 items, 34 Fast). An earlier version of this file used a
+  local rebuild of 30 Oct (99,458 records, 99,240 units, 546 items, 31 Fast, 47.6% / 66.0%).
+  That rebuild read an old copy of the A.Y. 2025-2026 tally workbook whose July 2026 sheet
+  stopped at 8 July (1,047 units instead of 6,997), and it applied 5 local name merges (below).
+  Do not quote figures from it.
+- **Five name merges are not yet decided.** On one machine, staff confirmed in the Tally
+  Interface that 2-TONED W/ PRINT, 2-Toned Quiana Shirt, C. Gold Keychain V2,
+  UST Embro OS (B,V) @700 and UST T-Shirt Sporty (XS-2XL) are existing items. Those
+  confirmations are in that machine's vocabulary file but not in the vault, so this snapshot
+  still has them as 5 of the 31 provisional items. If the team adopts them and the pipeline is
+  re-run, the catalogue becomes 546 items and the Fast-item count, EOQ count and WAPE move;
+  re-measure every figure here and in Chapter 4 before quoting them.
+
 - The rounds 1–2 benchmarks were run on an earlier data snapshot (12 categories, 58 Fast
-  items); Table X is the current one (13 categories, 31 Fast items). The rankings agree; the
+  items); Table X is the current one (13 categories, 34 Fast items). The rankings agree; the
   exact percentages differ.
 - Prophet and the Last 30 Days Average are **not** among the most accurate models. The text
   says they are kept as references; do not describe all six as the best performers.
@@ -256,7 +276,7 @@ Check each against the source and format it in the manuscript's style before use
   setting (`scripts/validate_protocols.py`) before quoting an effect.
 - **The data contract no longer passes:** `tools/assert_invariants.py` checks the 4 Aug 2026
   rebuild (84,399 rows) and now passes 7 of 21, because the data has grown. Section 2A
-  therefore does not claim it passes. It also shows Fast items falling from 58 to 31 and
+  therefore does not claim it passes. It also shows Fast items falling from 58 to 34 and
   high-value-low-volume items from 6 to 0; check that the classification sections of the
   paper use the current figures.
 - Table 6's split of the allocated records by weighting basis is from the older snapshot; the
