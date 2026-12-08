@@ -51,6 +51,7 @@ import catalog
 import db as dbmod
 import decision_rules
 import edit_log
+import import_files
 from edit_log import ORDER_TYPE_LABELS, REMOVE, joined, peso, units, us_date, month as month_label
 import pipeline
 import summary_report
@@ -2102,19 +2103,33 @@ def import_inventory_counts():
     if mode not in stock_add.MODES:
         return jsonify({"ok": False, "error": "Choose add or count."}), 400
 
-    saved = _archive_upload(storage)
     today_month = date.today().strftime("%Y-%m")
+    report = rows = None
     if storage.filename.lower().endswith(".xlsx"):
         storage.stream.seek(0)
         report = inventory_report.read_latest_month(storage.stream.read(), today_month)
-        if report is not None:
-            return _import_inventory_report(report, storage.filename, saved, today_month, mode)
+    if report is None:
+        storage.stream.seek(0)
+        try:
+            _, rows = _read_table(storage)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc), "saved_to": _archive_upload(storage)}), 400
 
-    storage.stream.seek(0)
-    try:
-        _, rows = _read_table(storage)
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc), "saved_to": saved}), 400
+    # Add to stock adds: the same rows a second time this month would count
+    # the same delivery twice (import_files.py). A new count replaces, so a
+    # repeat changes nothing and is not checked. Checked before the file is
+    # archived, so a refused copy is not kept.
+    digest = None
+    if mode == stock_add.ADD:
+        digest = import_files.fingerprint(import_files.INVENTORY_ADD,
+                                          report if report is not None else rows, today_month)
+        prev = import_files.previous(con(), import_files.INVENTORY_ADD, digest)
+        if prev:
+            return jsonify(import_files.refusal(import_files.INVENTORY_ADD, prev)), 409
+
+    saved = _archive_upload(storage)
+    if report is not None:
+        return _import_inventory_report(report, storage.filename, saved, today_month, mode, digest)
 
     c = con()
     products = _product_index(c)
@@ -2152,6 +2167,10 @@ def import_inventory_counts():
         good.append((pid, month, qty, (str(note).strip() if note else None)))
 
     summary = _save_imported(c, mode, good)
+    refused = _remember_import(c, import_files.INVENTORY_ADD, digest, storage.filename,
+                               summary["imported"] + sum(held.values()), today_month)
+    if refused:
+        return refused
     c.commit()
     return jsonify({
         "ok": True, **summary,
@@ -2195,7 +2214,7 @@ def _save_imported(c, mode, rows):
     return {"mode": mode, "imported": imported, "updated": updated}
 
 
-def _import_inventory_report(report, filename, saved, today_month, mode=stock_add.COUNT):
+def _import_inventory_report(report, filename, saved, today_month, mode=stock_add.COUNT, digest=None):
     """Load the store's inventory report: its latest month with counts, one
     total per item (inventory_report.item_totals). Later months laid out but
     not filled in yet are passed over. `report_month` says which of the
@@ -2234,6 +2253,10 @@ def _import_inventory_report(report, filename, saved, today_month, mode=stock_ad
         counts[pid] = counts.get(pid, 0) + int(qty)
 
     summary = _save_imported(c, mode, [(pid, month, qty, None) for pid, qty in counts.items()])
+    refused = _remember_import(c, import_files.INVENTORY_ADD, digest, filename,
+                               summary["imported"] + sum(held.values()), today_month)
+    if refused:
+        return refused
     c.commit()
     return jsonify({
         "ok": True, "source": "inventory_report", "month": month, "report_month": month,
@@ -2243,6 +2266,23 @@ def _import_inventory_report(report, filename, saved, today_month, mode=stock_ad
         **_held_summary(held),
         "rows_read": len(report["rows"]), "saved_to": saved,
     })
+
+
+def _remember_import(c, kind, digest, filename, rows_saved, scope=""):
+    """Record an adding import (import_files.py) in the transaction that saves
+    its rows. Nothing is recorded when there is no fingerprint (a New count)
+    or nothing was saved or held, so a file whose every row was rejected can
+    be fixed and tried again. Returns the 409 reply, after rolling the rows
+    back, if the same rows were recorded meanwhile - one file uploaded twice
+    at the same moment - else None."""
+    if digest is None or rows_saved == 0:
+        return None
+    try:
+        import_files.remember(c, kind, digest, filename, auth.current_user(), rows_saved, scope)
+    except sqlite3.IntegrityError:
+        c.rollback()
+        return jsonify(import_files.refusal(kind, import_files.previous(c, kind, digest))), 409
+    return None
 
 
 def _held_summary(held):
@@ -3009,6 +3049,9 @@ def import_tally():
     not rejected: because this appends, re-importing the file once the name
     was known would load every other row twice. It is applied when the name
     is settled under "Names to review".
+
+    Because it appends, the same rows are imported once: a second import of
+    them is refused with 409 and nothing saved (import_files.py).
     """
     storage = request.files.get("file")
     if storage is None or not storage.filename:
@@ -3017,12 +3060,18 @@ def import_tally():
     if bad:
         return jsonify({"ok": False, "error": bad}), 400
 
-    saved = _archive_upload(storage)
     storage.stream.seek(0)
     try:
         _, rows = _read_table(storage)
     except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc), "saved_to": saved}), 400
+        return jsonify({"ok": False, "error": str(exc), "saved_to": _archive_upload(storage)}), 400
+
+    # Checked before the file is archived, so a refused copy is not kept.
+    digest = import_files.fingerprint(import_files.TALLY, rows)
+    prev = import_files.previous(con(), import_files.TALLY, digest)
+    if prev:
+        return jsonify(import_files.refusal(import_files.TALLY, prev)), 409
+    saved = _archive_upload(storage)
 
     c = con()
     _extend_calendar(c)
@@ -3079,9 +3128,14 @@ def import_tally():
         """, (pid, dates[iso], qty, ttype.lower(), user, order_type))
         imported += 1
 
+    refused = _remember_import(c, import_files.TALLY, digest, storage.filename,
+                               imported + sum(held.values()))
+    if refused:
+        return refused
     c.commit()
     return jsonify({
-        "ok": True, "imported": imported, "updated": 0,
+        # `kind` tells the shared import message these are sales, not counts.
+        "ok": True, "kind": "sales", "imported": imported, "updated": 0,
         "rejected": rejected[:50], "rejected_total": len(rejected),
         **_held_summary(held),
         "rows_read": len(rows), "saved_to": saved,

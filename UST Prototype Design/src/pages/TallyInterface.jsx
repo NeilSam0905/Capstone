@@ -155,9 +155,11 @@ function ImportButton({ onImport, onDone, label = 'Import CSV / Excel', hint, ti
 
 function ImportResult({ result }) {
   if (!result.ok) {
+    // A file already imported is refused whole (backend import_files.py):
+    // not a failure to fix, so it does not say "failed".
     return (
       <div className="notice notice--warn" style={{ marginTop: 12 }}>
-        <b>Import failed:</b> {result.error || 'Unknown error.'}
+        <b>{result.duplicate ? 'Already imported:' : 'Import failed:'}</b> {result.error || 'Unknown error.'}
       </div>
     );
   }
@@ -173,9 +175,13 @@ function ImportResult({ result }) {
       {result.report_month && <> from <b>{longMonth(result.report_month)}</b></>}
       {result.mode === 'count' && result.month && <> into <b>{longMonth(result.month)}</b></>}:{' '}
       {num(rows_read)} row{rows_read === 1 ? '' : 's'} read · {num(imported)}
-      {result.mode === 'add'
-        ? <> item{imported === 1 ? '' : 's'} added to stock ({num(unitsAdded ?? 0)} units)</>
-        : <> new count{imported === 1 ? '' : 's'}{updated > 0 && <> · {num(updated)} replaced</>}</>}
+      {/* Three imports share this line: sales (Sales Tally), and Add to
+          stock or New count (Inventory). Sales used to read "new counts". */}
+      {result.kind === 'sales'
+        ? <> sales entr{imported === 1 ? 'y' : 'ies'} added</>
+        : result.mode === 'add'
+          ? <> item{imported === 1 ? '' : 's'} added to stock ({num(unitsAdded ?? 0)} units)</>
+          : <> new count{imported === 1 ? '' : 's'}{updated > 0 && <> · {num(updated)} replaced</>}</>}
       {held > 0 && <> · <b>{num(held)} waiting</b></>}
       {rejected_total > 0 && <> · <b>{num(rejected_total)} rejected</b></>}
       {result.saved_to && (
@@ -986,6 +992,23 @@ const IMPORT_MODES = [
   { value: 'count', label: 'New count', title: 'Each item\'s units in the file become its figure on hand (a stock-take)' },
 ];
 
+/** The (i) beside "Import as": whether an import adds to the records or
+ *  replaces them (panel comment, Dec 2026). One line each, with an example. */
+function ImportModeInfo() {
+  return (
+    <InfoTip label="What Add to stock and New count do" width={330}>
+      <div className="infotip__h">Import as</div>
+      <ul className="infotip__bullets">
+        <li><b>Add to stock</b>: adds the file&rsquo;s units to what is on hand, for a delivery.
+          2 on hand + 5 in the file = 7.</li>
+        <li><b>New count</b>: the file&rsquo;s units replace the figure, for a stock-take.
+          2 on hand, 5 in the file = 5. Replaced figures are kept in the Logs.</li>
+      </ul>
+      <p>The same file cannot be added to stock twice in one month.</p>
+    </InfoTip>
+  );
+}
+
 function MonthlyInventoryCount({ products, onSaved }) {
   const [month, setMonth] = useState(thisMonth());
   const [form, setForm] = useState({ product_id: '', quantity: '', note: '' });
@@ -1084,6 +1107,7 @@ function MonthlyInventoryCount({ products, onSaved }) {
               </button>
             ))}
           </span>
+          <ImportModeInfo />
           <ImportButton
             onImport={file => importInventoryCounts(file, month, importMode)}
             onDone={res => {

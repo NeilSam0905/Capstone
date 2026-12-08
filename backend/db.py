@@ -212,9 +212,23 @@ EDIT_LOG_DDL = """CREATE TABLE IF NOT EXISTS Edit_Log (
     new_value        TEXT
 )"""
 EDIT_LOG_INDEX = "CREATE INDEX IF NOT EXISTS ix_edit_log_time ON Edit_Log (logged_at)"
+# Import_File: every Sales Tally import, and every inventory import as "Add to
+# stock", by a fingerprint of the rows it read, so the same rows are not
+# added twice (backend/import_files.py). Operational: no pipeline step clears it.
+IMPORT_FILE_DDL = """CREATE TABLE IF NOT EXISTS Import_File (
+    import_id    INTEGER PRIMARY KEY,
+    kind         TEXT    NOT NULL,   -- 'tally' | 'inventory_add'
+    sha256       TEXT    NOT NULL,   -- import_files.fingerprint of the rows read
+    scope        TEXT,               -- the month, for 'inventory_add'
+    filename     TEXT,               -- as uploaded
+    imported_at  TEXT    NOT NULL,   -- 'YYYY-MM-DDTHH:MM:SS', local time
+    imported_by  TEXT,
+    rows_saved   INTEGER,            -- rows saved or held under Names to review
+    UNIQUE (kind, sha256)
+)"""
 _TABLES = (PRODUCT_STATUS_DDL, PENDING_IMPORT_DDL, APP_USER_DDL, RESTOCK_LOG_DDL, UPCOMING_ORDER_DDL,
            SALES_GOAL_DDL, ITEM_PRICE_CHANGE_DDL, ITEM_PRICE_CHANGE_INDEX, REORDER_SETTING_DDL,
-           EDIT_LOG_DDL, EDIT_LOG_INDEX)
+           EDIT_LOG_DDL, EDIT_LOG_INDEX, IMPORT_FILE_DDL)
 
 # Columns added after databases already existed. CREATE TABLE IF NOT EXISTS
 # cannot add a column to a table that is already there, so each is added here
